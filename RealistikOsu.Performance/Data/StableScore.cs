@@ -40,6 +40,11 @@ namespace RealistikOsu.Performance.Data
 
         public int Completed { get; set; }
 
+        /// <summary>
+        /// 0 is a quit and 1 a fail. 2 and 3 are passes, the latter the player's best on the map.
+        /// </summary>
+        public bool Passed => Completed is 2 or 3;
+
         public double Pp { get; set; }
 
         public int BeatmapId { get; set; }

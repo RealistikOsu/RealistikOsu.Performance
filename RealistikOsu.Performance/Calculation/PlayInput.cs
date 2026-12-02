@@ -32,6 +32,16 @@ namespace RealistikOsu.Performance.Calculation
         public int Misses { get; init; }
 
         public int? PassedObjects { get; init; }
+
+        /// <summary>
+        /// The play was failed or quit, so only the part of the map its <see cref="Statistics"/> reach is rated.
+        /// </summary>
+        public bool Unfinished { get; init; }
+
+        /// <summary>
+        /// The statistics come from stable, which judges a mania hold note once where lazer judges both of its ends.
+        /// </summary>
+        public bool StableScoring { get; init; }
     }
 
     public sealed record PlayResult(double Stars, double Pp, double ApproachRate, double OverallDifficulty, int MaxCombo)

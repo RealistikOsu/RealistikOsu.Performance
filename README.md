@@ -27,6 +27,8 @@ Push JSON onto the list with `LPUSH osu-queue:performance`. The worker reads the
 
 `table` is one of `scores`, `scores_relax`, `scores_ap` or `lazer_scores`. A failed item is retried three times.
 
+A failed or quit play gets pp for the part of the map it reached. It counts towards nothing, so its player isn't rebuilt and nothing is published on `peppy:update_cached_stats`.
+
 ### Difficulty cache
 
 Difficulty attributes are the costly part of a calculation. They are cached per map file checksum, ruleset, calculator version and the mods that change difficulty, in memory and in Redis (`performance:difficulty:*`), so several instances share them. A change to the osu fork bumps the calculator version and starts a fresh cache.

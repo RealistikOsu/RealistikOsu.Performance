@@ -39,7 +39,9 @@ namespace RealistikOsu.Performance.Recalc
         /// <summary>
         /// Recalculates a stable score's pp from the counts it stores.
         /// </summary>
-        /// <returns>The score's owner, or <c>null</c> when the score is missing or isn't one of its player's kept plays.</returns>
+        /// <returns>
+        /// The score's owner, whose totals the pp counts towards, or <c>null</c> when the score is missing, failed or quit.
+        /// </returns>
         public async Task<ScoreOwner?> RecalculateScoreAsync(string table, long scoreId)
         {
             int rx = Variants.RxOfScoresTable(table);
@@ -50,11 +52,11 @@ namespace RealistikOsu.Performance.Recalc
                 $"{StableScore.SELECT} FROM {table} s INNER JOIN beatmaps b USING(beatmap_md5) WHERE s.id = @scoreId",
                 new { scoreId }).ConfigureAwait(false);
 
-            if (score == null || score.Completed is not (2 or 3))
+            if (score == null)
                 return null;
 
             await RecalculateScoreAsync(table, score).ConfigureAwait(false);
-            return new ScoreOwner(score.UserId, score.PlayMode, rx, score.BeatmapMd5);
+            return score.Passed ? new ScoreOwner(score.UserId, score.PlayMode, rx, score.BeatmapMd5) : null;
         }
 
         public async Task RecalculateScoreAsync(string table, StableScore score)
@@ -75,6 +77,8 @@ namespace RealistikOsu.Performance.Recalc
                     Mods = ModFactory.Create(ruleset, score.Mods, score.ModsJson, score.PlaybackRate, true),
                     MaxCombo = score.MaxCombo,
                     Statistics = StableStatistics.Of(score),
+                    Unfinished = !score.Passed,
+                    StableScoring = true,
                 }).ConfigureAwait(false);
 
                 pp = Math.Round(result.Pp, 2);
@@ -105,20 +109,23 @@ namespace RealistikOsu.Performance.Recalc
             Console.WriteLine($"Recalculated score ID {score.Id} (mode: {score.PlayMode}) | {score.Pp} -> {pp}");
         }
 
-        /// <returns>The score's owner, or <c>null</c> when the score is missing, failed or isn't on a ranked or approved map.</returns>
+        /// <returns>
+        /// The score's owner, whose totals the pp counts towards, or <c>null</c> when the score is missing, failed, quit or
+        /// isn't on a ranked or approved map.
+        /// </returns>
         public async Task<ScoreOwner?> RecalculateLazerScoreAsync(long scoreId)
         {
             using var connection = await DatabaseAccess.GetConnectionAsync().ConfigureAwait(false);
 
             var score = await connection.QuerySingleOrDefaultAsync<LazerScore>(
-                $"{LazerScore.SELECT} WHERE l.id = @scoreId AND l.passed = 1 AND b.ranked IN (2, 3)",
+                $"{LazerScore.SELECT} WHERE l.id = @scoreId AND b.ranked IN (2, 3)",
                 new { scoreId }).ConfigureAwait(false);
 
             if (score == null)
                 return null;
 
             await RecalculateLazerScoreAsync(score).ConfigureAwait(false);
-            return new ScoreOwner(score.UserId, score.RulesetId, score.Variant);
+            return score.Passed ? new ScoreOwner(score.UserId, score.RulesetId, score.Variant) : null;
         }
 
         public async Task RecalculateLazerScoreAsync(LazerScore score)
@@ -140,6 +147,7 @@ namespace RealistikOsu.Performance.Recalc
                 Mods = mods,
                 MaxCombo = score.MaxCombo,
                 Statistics = statistics,
+                Unfinished = !score.Passed,
             }).ConfigureAwait(false);
 
             double pp = Math.Round(calculation.Pp, 2);

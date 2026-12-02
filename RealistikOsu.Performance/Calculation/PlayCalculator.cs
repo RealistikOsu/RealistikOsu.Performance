@@ -31,11 +31,27 @@ namespace RealistikOsu.Performance.Calculation
             var ruleset = Rulesets.ById(input.RulesetId);
             var file = await beatmaps.GetAsync(input.BeatmapId, input.BeatmapMd5).ConfigureAwait(false);
 
-            DifficultyAttributes attributes = input.PassedObjects is { } passed
-                ? await Task.Run(() => difficultyAtObject(ruleset.CreateDifficultyCalculator(file.Working), input.Mods, passed)).ConfigureAwait(false)
-                : await difficulty.GetAsync(file, ruleset, input.Mods).ConfigureAwait(false);
+            var working = file.Working;
+            DifficultyAttributes attributes;
 
-            var playable = file.Working.GetPlayableBeatmap(ruleset.RulesetInfo, input.Mods);
+            if (input.Unfinished)
+            {
+                double? reached = ReachedPart.LastStartTime(working.GetPlayableBeatmap(ruleset.RulesetInfo, input.Mods), input);
+
+                if (reached == null)
+                    return PlayResult.ZERO;
+
+                working = new PartialWorkingBeatmap(file.Working.Beatmap, reached.Value);
+
+                // Hardly two plays stop at the same object, so these attributes aren't worth caching.
+                attributes = await Task.Run(() => ruleset.CreateDifficultyCalculator(working).Calculate(input.Mods)).ConfigureAwait(false);
+            }
+            else if (input.PassedObjects is { } passed)
+                attributes = await Task.Run(() => difficultyAtObject(ruleset.CreateDifficultyCalculator(file.Working), input.Mods, passed)).ConfigureAwait(false);
+            else
+                attributes = await difficulty.GetAsync(file, ruleset, input.Mods).ConfigureAwait(false);
+
+            var playable = working.GetPlayableBeatmap(ruleset.RulesetInfo, input.Mods);
             var processor = ruleset.CreateScoreProcessor();
             processor.ApplyBeatmap(playable);
 
@@ -53,7 +69,7 @@ namespace RealistikOsu.Performance.Calculation
                     throw new InvalidOperationException($"A play of beatmap {input.BeatmapId} has {judged} judgements but the map has {maximum[HitResult.Great]} objects.");
             }
 
-            var score = new ScoreInfo(file.Working.BeatmapInfo, ruleset.RulesetInfo)
+            var score = new ScoreInfo(working.BeatmapInfo, ruleset.RulesetInfo)
             {
                 Mods = input.Mods,
                 MaxCombo = input.MaxCombo,

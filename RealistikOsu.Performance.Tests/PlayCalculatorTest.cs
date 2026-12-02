@@ -100,6 +100,68 @@ namespace RealistikOsu.Performance.Tests
             Assert.ThrowsAsync<InvalidOperationException>(() => calculator.CalculateAsync(input));
         }
 
+        [TestCase(0, true)]
+        [TestCase(0, false)]
+        [TestCase(1, true)]
+        [TestCase(2, true)]
+        [TestCase(3, false)]
+        public async Task TestUnfinishedPlayIsRatedOnThePartPlayed(int ruleset, bool classic)
+        {
+            // Ends on a circle, as taiko doesn't judge what it makes of a trailing slider.
+            TestMap.Write(folder, 2, objects: 99);
+            var statistics = await perfectPlayOf(2, ruleset, classic);
+
+            var whole = await rate(2, ruleset, statistics, classic);
+            var unfinished = await rate(1, ruleset, statistics, classic, unfinished: true);
+
+            Assert.That(unfinished.Stars, Is.EqualTo(whole.Stars).Within(1e-9));
+            Assert.That(unfinished.Pp, Is.EqualTo(whole.Pp).Within(1e-9));
+        }
+
+        [Test]
+        public async Task TestStableManiaCountsAHoldOnce()
+        {
+            TestMap.WriteMania(folder, 2, 100);
+            TestMap.WriteMania(folder, 3, 300);
+            var statistics = new Dictionary<HitResult, int> { [HitResult.Perfect] = 100 };
+
+            var whole = await rate(2, 3, statistics, stable: true);
+            var unfinished = await rate(3, 3, statistics, unfinished: true, stable: true);
+
+            Assert.That(unfinished.Stars, Is.EqualTo(whole.Stars).Within(1e-9));
+            Assert.That(unfinished.Pp, Is.EqualTo(whole.Pp).Within(1e-9));
+        }
+
+        [Test]
+        public async Task TestPlayThatJudgedNothingIsWorthNothing()
+        {
+            var result = await rate(1, 0, new Dictionary<HitResult, int>(), unfinished: true);
+
+            Assert.That(result.Pp, Is.Zero);
+        }
+
+        private async Task<Dictionary<HitResult, int>> perfectPlayOf(int beatmapId, int ruleset, bool classic)
+        {
+            var file = await beatmaps.GetAsync(beatmapId);
+            var instance = Rulesets.ById(ruleset);
+            var processor = instance.CreateScoreProcessor();
+            processor.ApplyBeatmap(file.Working.GetPlayableBeatmap(instance.RulesetInfo, ModFactory.Create(instance, 0, null, null, classic)));
+
+            return new Dictionary<HitResult, int>(processor.MaximumStatistics);
+        }
+
+        private Task<PlayResult> rate(int beatmapId, int ruleset, Dictionary<HitResult, int> statistics, bool classic = true, bool unfinished = false, bool stable = false) =>
+            calculator.CalculateAsync(new PlayInput
+            {
+                BeatmapId = beatmapId,
+                RulesetId = ruleset,
+                Mods = ModFactory.Create(Rulesets.ById(ruleset), 0, null, null, classic),
+                MaxCombo = 100,
+                Statistics = statistics,
+                Unfinished = unfinished,
+                StableScoring = stable,
+            });
+
         [Test]
         public async Task TestRelaxUsesRelaxDifficulty()
         {
