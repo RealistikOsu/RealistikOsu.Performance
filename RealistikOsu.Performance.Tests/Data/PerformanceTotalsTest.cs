@@ -26,6 +26,19 @@ namespace RealistikOsu.Performance.Tests.Data
         }
 
         [Test]
+        public void TestAccuracyWithoutPlaysIsNothing()
+        {
+            Assert.That(PerformanceTotals.Accuracy(new double[0]), Is.EqualTo(0f));
+        }
+
+        [Test]
+        public void TestAccuracyIsWeightedByPlace()
+        {
+            // (100 + 90 * 0.95) / (20 * (1 - 0.95^2))
+            Assert.That(PerformanceTotals.Accuracy(new double[] { 100, 90 }), Is.EqualTo(95.128).Within(0.001));
+        }
+
+        [Test]
         public void TestLazerWithoutPlaysIsNothing()
         {
             Assert.That(PerformanceTotals.Lazer(new (double, double)[0]), Is.EqualTo((0, 0f)));

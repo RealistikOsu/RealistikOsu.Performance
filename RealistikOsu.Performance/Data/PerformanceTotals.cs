@@ -23,6 +23,23 @@ namespace RealistikOsu.Performance.Data
         }
 
         /// <summary>
+        /// A stable player's accuracy: that of their best plays, weighted by 0.95 per place.
+        /// </summary>
+        /// <param name="accuracy">The top plays' accuracy in percent, best pp first.</param>
+        public static float Accuracy(IReadOnlyList<double> accuracy)
+        {
+            if (accuracy.Count == 0)
+                return 0;
+
+            float total = 0;
+
+            for (int i = 0; i < accuracy.Count; i++)
+                total += (float)accuracy[i] * MathF.Pow(0.95f, i);
+
+            return total / (20 * (1 - MathF.Pow(0.95f, accuracy.Count)));
+        }
+
+        /// <summary>
         /// A lazer player's pp and accuracy over their best 100 plays of the variant.
         /// </summary>
         /// <param name="plays">Every best play of the variant, best first, with accuracy as a fraction.</param>

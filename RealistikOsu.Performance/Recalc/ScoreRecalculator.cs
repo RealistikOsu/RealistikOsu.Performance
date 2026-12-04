@@ -172,7 +172,7 @@ namespace RealistikOsu.Performance.Recalc
         }
 
         /// <summary>
-        /// Settles which of the player's scores on each map is their best, then rebuilds their pp and leaderboard places.
+        /// Settles which of the player's scores on each map is their best, then rebuilds their pp, accuracy and leaderboard places.
         /// </summary>
         /// <param name="beatmapMd5">Settles only this map's best play, for when one score changed. Null settles every map.</param>
         public async Task RecalculateUserAsync(int userId, int mode, int rx, string? beatmapMd5 = null)
@@ -184,8 +184,8 @@ namespace RealistikOsu.Performance.Recalc
 
             await recalculateStatusesAsync(connection, table, userId, mode, beatmapMd5).ConfigureAwait(false);
 
-            var topPp = (await connection.QueryAsync<double>(
-                $@"SELECT COALESCE(s.pp, 0) FROM {table} s INNER JOIN beatmaps b USING(beatmap_md5)
+            var top = (await connection.QueryAsync<BestPlay>(
+                $@"SELECT COALESCE(s.pp, 0) AS Pp, s.accuracy AS Accuracy FROM {table} s INNER JOIN beatmaps b USING(beatmap_md5)
                 WHERE s.userid = @userId AND s.completed = 3 AND s.play_mode = @mode AND b.ranked IN (3, 2)
                 AND b.dodge_the_beat = 0
                 ORDER BY s.pp DESC LIMIT 100", new { userId, mode }).ConfigureAwait(false)).ToList();
@@ -196,9 +196,11 @@ namespace RealistikOsu.Performance.Recalc
                 AND b.dodge_the_beat = 0",
                 new { userId, mode }).ConfigureAwait(false);
 
-            int newPp = PerformanceTotals.Weighted(topPp, scoreCount);
+            int newPp = PerformanceTotals.Weighted(top.Select(p => p.Pp).ToList(), scoreCount);
+            float newAccuracy = PerformanceTotals.Accuracy(top.Select(p => p.Accuracy).ToList());
 
-            await connection.ExecuteAsync($"UPDATE {Variants.StatsTable(rx)} SET pp_{prefix} = @newPp WHERE id = @userId", new { newPp, userId }).ConfigureAwait(false);
+            await connection.ExecuteAsync($"UPDATE {Variants.StatsTable(rx)} SET pp_{prefix} = @newPp, avg_accuracy_{prefix} = @newAccuracy WHERE id = @userId",
+                new { newPp, newAccuracy, userId }).ConfigureAwait(false);
 
             var user = await connection.QuerySingleAsync<UserInfo>(
                 "SELECT users.country AS Country, users.privileges AS Privileges FROM users INNER JOIN users_stats USING(id) WHERE id = @userId",
@@ -230,7 +232,7 @@ namespace RealistikOsu.Performance.Recalc
 
             using var connection = await DatabaseAccess.GetConnectionAsync().ConfigureAwait(false);
 
-            var plays = (await connection.QueryAsync<LazerBestPlay>(
+            var plays = (await connection.QueryAsync<BestPlay>(
                 @"SELECT best.pp AS Pp, best.accuracy AS Accuracy FROM (
                     SELECT l.pp, l.accuracy, ROW_NUMBER() OVER (PARTITION BY l.beatmap_md5 ORDER BY l.pp DESC) AS rn
                     FROM lazer_scores l
@@ -364,7 +366,7 @@ namespace RealistikOsu.Performance.Recalc
             public int Completed { get; set; }
         }
 
-        private sealed class LazerBestPlay
+        private sealed class BestPlay
         {
             public double Pp { get; set; }
 
