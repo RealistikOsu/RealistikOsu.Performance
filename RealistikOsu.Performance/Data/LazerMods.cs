@@ -8,7 +8,7 @@ namespace RealistikOsu.Performance.Data
     {
         private static readonly string[] any_settings =
         {
-            "AC", "AL", "BL", "CO", "MU", "NS", "PF", "SD", "SG", "SW", "TC", "DT", "HT", "NC", "DC", "RX", "AP",
+            "AC", "AL", "BL", "CO", "MU", "NS", "PF", "SD", "SG", "SW", "TC", "DT", "HT", "NC", "DC", "DA", "RX", "AP",
         };
 
         private static readonly string[] default_settings =
@@ -18,7 +18,7 @@ namespace RealistikOsu.Performance.Data
 
         /// <summary>
         /// Mirrors the lazer server: a play counts only when every mod is one lazer ranks, kept with default
-        /// settings unless it's a rate change, or is RX or AP.
+        /// settings unless it's a rate change. Difficulty Adjust, RX and AP count too.
         /// </summary>
         public static bool IsRanked(int mode, JToken mods)
         {
