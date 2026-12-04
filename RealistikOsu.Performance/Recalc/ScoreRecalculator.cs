@@ -74,7 +74,7 @@ namespace RealistikOsu.Performance.Recalc
                     BeatmapId = score.BeatmapId,
                     BeatmapMd5 = score.BeatmapMd5,
                     RulesetId = score.PlayMode,
-                    Mods = ModFactory.Create(ruleset, score.Mods, score.ModsJson, score.PlaybackRate, true),
+                    Mods = ModFactory.Create(ruleset, score.Mods, score.ModsJson, null, true),
                     MaxCombo = score.MaxCombo,
                     Statistics = StableStatistics.Of(score),
                     Unfinished = !score.Passed,

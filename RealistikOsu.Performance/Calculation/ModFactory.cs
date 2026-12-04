@@ -17,7 +17,7 @@ namespace RealistikOsu.Performance.Calculation
         /// because only it carries mod settings.
         /// </summary>
         /// <param name="lazerModsJson">A lazer mod list like <c>[{"acronym":"DT","settings":{"speed_change":1.2}}]</c>.</param>
-        /// <param name="playbackRate">The custom rate stable scores keep outside their mods, applied when the mods have a rate change.</param>
+        /// <param name="playbackRate">A custom rate given beside the mods, applied when the mods have a rate change.</param>
         /// <param name="classic">Whether the play is scored the stable way, which is what the Classic mod stands for.</param>
         public static Mod[] Create(Ruleset ruleset, int legacyBits, string? lazerModsJson, double? playbackRate, bool classic)
         {

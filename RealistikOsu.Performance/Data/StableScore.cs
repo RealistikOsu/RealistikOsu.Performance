@@ -6,7 +6,7 @@ namespace RealistikOsu.Performance.Data
     public class StableScore
     {
         public const string SELECT = @"SELECT s.id AS Id, s.userid AS UserId, s.max_combo AS MaxCombo, s.mods AS Mods,
-            (s.playback_rate + 0e0) AS PlaybackRate, CAST(s.mods_json AS CHAR) AS ModsJson,
+            CAST(s.mods_json AS CHAR) AS ModsJson,
             s.`300_count` AS Count300, s.`100_count` AS Count100, s.`50_count` AS Count50,
             s.katus_count AS CountKatu, s.gekis_count AS CountGeki, s.misses_count AS CountMiss,
             s.play_mode AS PlayMode, s.completed AS Completed, COALESCE(s.pp, 0) AS Pp, b.beatmap_id AS BeatmapId,
@@ -19,8 +19,6 @@ namespace RealistikOsu.Performance.Data
         public int MaxCombo { get; set; }
 
         public int Mods { get; set; }
-
-        public double PlaybackRate { get; set; }
 
         public string? ModsJson { get; set; }
 
