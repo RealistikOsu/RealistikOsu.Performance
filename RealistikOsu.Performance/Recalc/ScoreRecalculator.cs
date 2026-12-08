@@ -72,10 +72,11 @@ namespace RealistikOsu.Performance.Recalc
                 await StoreScoresAsync(table, new[] { change }).ConfigureAwait(false);
         }
 
-        /// <returns>The score with the pp it should have, or <c>null</c> when it has that already.</returns>
-        public async Task<(StableScore Score, double Pp)?> RateScoreAsync(StableScore score)
+        /// <returns>The score with the pp and converted score it should have, or <c>null</c> when it has those already.</returns>
+        public async Task<(StableScore Score, double Pp, long? StandardisedScore)?> RateScoreAsync(StableScore score)
         {
             double pp = 0;
+            long? standardised = score.StandardisedScore;
 
             if (!score.DodgeTheBeat)
             {
@@ -95,18 +96,59 @@ namespace RealistikOsu.Performance.Recalc
                 }).ConfigureAwait(false);
 
                 pp = Math.Round(result.Pp, 2);
+
+                // Only a pass can be the best play that is shown beside lazer's.
+                if (score.Passed)
+                    standardised = await tryConvertScoreAsync(score).ConfigureAwait(false) ?? standardised;
             }
 
-            if (Math.Abs(pp - score.Pp) < 0.005)
+            if (Math.Abs(pp - score.Pp) < 0.005 && standardised == score.StandardisedScore)
                 return null;
 
-            return (score, pp);
+            return (score, pp, standardised);
+        }
+
+        /// <returns>The stable score in lazer's scoring.</returns>
+        public async Task<long> ConvertScoreAsync(StableScore score)
+        {
+            var ruleset = Rulesets.ById(score.PlayMode);
+            var file = await Beatmaps.GetAsync(score.BeatmapId, score.BeatmapMd5).ConfigureAwait(false);
+            var mods = ModFactory.Create(ruleset, score.Mods, score.ModsJson, null, true);
+
+            return StandardisedScore.FromStable(file, ruleset, mods, StableStatistics.Of(score), score.MaxCombo, score.TotalScore);
+        }
+
+        public async Task StoreStandardisedScoresAsync(string table, IReadOnlyCollection<(long Id, long StandardisedScore)> changes)
+        {
+            using var connection = await DatabaseAccess.GetConnectionAsync().ConfigureAwait(false);
+            using var transaction = changes.Count > 1 ? await connection.BeginTransactionAsync().ConfigureAwait(false) : null;
+
+            await connection.ExecuteAsync($"UPDATE {table} SET standardised_score = @standardised WHERE id = @id",
+                changes.Select(c => new { standardised = c.StandardisedScore, id = c.Id }), transaction).ConfigureAwait(false);
+
+            if (transaction != null)
+                await transaction.CommitAsync().ConfigureAwait(false);
+        }
+
+        // A score that can't be converted is only left off the combined map leaderboard, which mustn't cost it its pp
+        // or hold up its player's totals.
+        private async Task<long?> tryConvertScoreAsync(StableScore score)
+        {
+            try
+            {
+                return await ConvertScoreAsync(score).ConfigureAwait(false);
+            }
+            catch (Exception e)
+            {
+                Console.WriteLine($"Couldn't convert score ID {score.Id} (mode: {score.PlayMode}) to standardised scoring: {e}");
+                return null;
+            }
         }
 
         /// <summary>
         /// Writes rated stable scores in one commit, then tells the score servers about the best plays among them.
         /// </summary>
-        public async Task StoreScoresAsync(string table, IReadOnlyCollection<(StableScore Score, double Pp)> changes)
+        public async Task StoreScoresAsync(string table, IReadOnlyCollection<(StableScore Score, double Pp, long? StandardisedScore)> changes)
         {
             int rx = Variants.RxOfScoresTable(table);
 
@@ -114,17 +156,17 @@ namespace RealistikOsu.Performance.Recalc
             {
                 using var transaction = changes.Count > 1 ? await connection.BeginTransactionAsync().ConfigureAwait(false) : null;
 
-                await connection.ExecuteAsync($"UPDATE {table} SET pp = @pp WHERE id = @id",
-                    changes.Select(c => new { pp = c.Pp, id = c.Score.Id }), transaction).ConfigureAwait(false);
+                await connection.ExecuteAsync($"UPDATE {table} SET pp = @pp, standardised_score = @standardised WHERE id = @id",
+                    changes.Select(c => new { pp = c.Pp, standardised = c.StandardisedScore, id = c.Score.Id }), transaction).ConfigureAwait(false);
 
                 if (transaction != null)
                     await transaction.CommitAsync().ConfigureAwait(false);
             }
 
-            foreach (var (score, pp) in changes)
+            foreach (var (score, pp, _) in changes)
             {
                 // Only a player's best play is cached.
-                if (score.Completed == 3)
+                if (score.Completed == 3 && Math.Abs(pp - score.Pp) >= 0.005)
                 {
                     // The pp is committed, so a rerun would see no change and the rest of the batch must go out now.
                     try
@@ -240,7 +282,10 @@ namespace RealistikOsu.Performance.Recalc
 
             using var connection = await DatabaseAccess.GetConnectionAsync().ConfigureAwait(false);
 
-            await recalculateStatusesAsync(connection, table, userId, mode, beatmapMd5).ConfigureAwait(false);
+            var promoted = await recalculateStatusesAsync(connection, table, userId, mode, beatmapMd5).ConfigureAwait(false);
+
+            if (promoted.Count > 0)
+                await convertNewBestsAsync(connection, table, promoted).ConfigureAwait(false);
 
             var top = (await connection.QueryAsync<BestPlay>(
                 $@"SELECT COALESCE(s.pp, 0) AS Pp, s.accuracy AS Accuracy FROM {table} s INNER JOIN beatmaps b USING(beatmap_md5)
@@ -278,6 +323,8 @@ namespace RealistikOsu.Performance.Recalc
                 await db.SortedSetAddAsync($"{board}:{user.Country.ToLowerInvariant()}", userId.ToString(), newPp).ConfigureAwait(false);
             }
 
+            await RecalculateCombinedUserAsync(userId, mode, rx).ConfigureAwait(false);
+
             await publishAsync("peppy:update_cached_stats", userId.ToString()).ConfigureAwait(false);
 
             Console.WriteLine($"Recalculated user {userId} in mode {mode} (rx: {rx}) | pp: {newPp}");
@@ -288,9 +335,6 @@ namespace RealistikOsu.Performance.Recalc
         /// </summary>
         public async Task RecalculateLazerUserAsync(int userId, int mode, int variant)
         {
-            string prefix = Variants.StatsPrefix(mode);
-            var (statsTable, leaderboardKey) = Variants.LazerNames(variant);
-
             using var connection = await DatabaseAccess.GetConnectionAsync().ConfigureAwait(false);
 
             var plays = (await connection.QueryAsync<BestPlay>(
@@ -305,10 +349,86 @@ namespace RealistikOsu.Performance.Recalc
                 ORDER BY best.pp DESC
                 LIMIT 1000", new { userId, mode, variant }).ConfigureAwait(false)).ToList();
 
+            int newPp = await storeTotalsAsync(connection, userId, mode, Variants.LazerNames(variant), plays).ConfigureAwait(false);
+
+            await RecalculateCombinedUserAsync(userId, mode, variant).ConfigureAwait(false);
+
+            await publishAsync("peppy:update_cached_stats", userId.ToString()).ConfigureAwait(false);
+
+            Console.WriteLine($"Recalculated lazer user {userId} in mode {mode} (variant: {variant}) | pp: {newPp}");
+        }
+
+        /// <summary>
+        /// Rebuilds a player's combined totals in every mode and variant. Their stable best plays are settled first, as
+        /// scores can be removed without another play on the map taking their place.
+        /// </summary>
+        public async Task RecalculateCombinedUserAsync(int userId)
+        {
+            using var connection = await DatabaseAccess.GetConnectionAsync().ConfigureAwait(false);
+
+            for (int mode = 0; mode < 4; mode++)
+            {
+                foreach (int variant in Variants.LazerVariants(mode))
+                {
+                    string table = Variants.ScoresTable(variant);
+                    var promoted = await recalculateStatusesAsync(connection, table, userId, mode, null).ConfigureAwait(false);
+
+                    if (promoted.Count > 0)
+                        await convertNewBestsAsync(connection, table, promoted).ConfigureAwait(false);
+
+                    await RecalculateCombinedUserAsync(userId, mode, variant).ConfigureAwait(false);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Rebuilds a player's combined totals from their best play on each ranked map, whether stable or lazer set it.
+        /// </summary>
+        public async Task RecalculateCombinedUserAsync(int userId, int mode, int variant)
+        {
+            // Stable asks for relax and autopilot in every mode, but not every mode has a board for them.
+            if (!Variants.LazerVariants(mode).Contains(variant))
+                return;
+
+            using var connection = await DatabaseAccess.GetConnectionAsync().ConfigureAwait(false);
+
+            // Each half joins beatmaps itself, as the two tables' checksums differ in character set and a join on the
+            // union couldn't use the index.
+            var plays = (await connection.QueryAsync<BestPlay>(
+                $@"SELECT best.pp AS Pp, best.accuracy AS Accuracy FROM (
+                    SELECT plays.pp, plays.accuracy, ROW_NUMBER() OVER (PARTITION BY plays.beatmap_md5 ORDER BY plays.pp DESC) AS rn
+                    FROM (
+                        SELECT s.beatmap_md5, s.pp, s.accuracy / 100 AS accuracy
+                        FROM {Variants.ScoresTable(variant)} s
+                        INNER JOIN beatmaps b USING(beatmap_md5)
+                        WHERE s.userid = @userId AND s.play_mode = @mode AND s.completed = 3
+                            AND s.pp > 0 AND b.ranked IN (2, 3) AND b.dodge_the_beat = 0
+                        UNION ALL
+                        SELECT l.beatmap_md5, l.pp, l.accuracy
+                        FROM lazer_scores l
+                        INNER JOIN beatmaps b USING(beatmap_md5)
+                        WHERE l.user_id = @userId AND l.ruleset_id = @mode AND l.variant = @variant AND l.ranked_mods = 1 AND l.passed = 1
+                            AND l.pp > 0 AND b.ranked IN (2, 3) AND b.dodge_the_beat = 0
+                    ) plays
+                ) best
+                WHERE best.rn = 1
+                ORDER BY best.pp DESC
+                LIMIT 1000", new { userId, mode, variant }).ConfigureAwait(false)).ToList();
+
+            int newPp = await storeTotalsAsync(connection, userId, mode, Variants.CombinedNames(variant), plays).ConfigureAwait(false);
+
+            Console.WriteLine($"Recalculated combined user {userId} in mode {mode} (variant: {variant}) | pp: {newPp}");
+        }
+
+        /// <returns>The player's new pp.</returns>
+        private async Task<int> storeTotalsAsync(MySqlConnection connection, int userId, int mode, (string StatsTable, string LeaderboardKey) names,
+                                                 IReadOnlyCollection<BestPlay> plays)
+        {
+            string prefix = Variants.StatsPrefix(mode);
             var (newPp, accuracy) = PerformanceTotals.Lazer(plays.Select(p => (p.Pp, p.Accuracy)).ToList());
 
             await connection.ExecuteAsync(
-                $@"INSERT INTO {statsTable} (id, username, pp_{prefix}, avg_accuracy_{prefix})
+                $@"INSERT INTO {names.StatsTable} (id, username, pp_{prefix}, avg_accuracy_{prefix})
                 SELECT id, username, @newPp, @accuracy FROM users WHERE id = @userId
                 ON DUPLICATE KEY UPDATE pp_{prefix} = @newPp, avg_accuracy_{prefix} = @accuracy",
                 new { newPp, accuracy, userId }).ConfigureAwait(false);
@@ -319,7 +439,7 @@ namespace RealistikOsu.Performance.Recalc
 
             if ((user.Privileges & 1) > 0)
             {
-                string board = $"{leaderboardKey}:{prefix}";
+                string board = $"{names.LeaderboardKey}:{prefix}";
                 string countryBoard = $"{board}:{user.Country.ToLowerInvariant()}";
 
                 if (newPp > 0)
@@ -334,9 +454,7 @@ namespace RealistikOsu.Performance.Recalc
                 }
             }
 
-            await publishAsync("peppy:update_cached_stats", userId.ToString()).ConfigureAwait(false);
-
-            Console.WriteLine($"Recalculated lazer user {userId} in mode {mode} (variant: {variant}) | pp: {newPp}");
+            return newPp;
         }
 
         /// <summary>
@@ -377,7 +495,8 @@ namespace RealistikOsu.Performance.Recalc
             return true;
         }
 
-        private static async Task recalculateStatusesAsync(MySqlConnection connection, string table, int userId, int mode, string? beatmapMd5)
+        /// <returns>The scores that became their map's best play.</returns>
+        private static async Task<List<long>> recalculateStatusesAsync(MySqlConnection connection, string table, int userId, int mode, string? beatmapMd5)
         {
             // A dodge the beat map has its own rule for the best play, which the score servers apply.
             var scores = await connection.QueryAsync<StatusRow>(
@@ -402,7 +521,7 @@ namespace RealistikOsu.Performance.Recalc
             }
 
             if (bests.Count == 0 && others.Count == 0)
-                return;
+                return bests;
 
             using var transaction = await connection.BeginTransactionAsync().ConfigureAwait(false);
 
@@ -413,6 +532,21 @@ namespace RealistikOsu.Performance.Recalc
                 await connection.ExecuteAsync($"UPDATE {table} SET completed = 2 WHERE id IN @ids", new { ids }, transaction).ConfigureAwait(false);
 
             await transaction.CommitAsync().ConfigureAwait(false);
+
+            return bests;
+        }
+
+        private async Task convertNewBestsAsync(MySqlConnection connection, string table, IReadOnlyCollection<long> ids)
+        {
+            var unconverted = await connection.QueryAsync<StableScore>(
+                $"{StableScore.SELECT} FROM {table} s INNER JOIN beatmaps b USING(beatmap_md5) WHERE s.id IN @ids AND s.standardised_score IS NULL",
+                new { ids }).ConfigureAwait(false);
+
+            foreach (var score in unconverted)
+            {
+                if (await tryConvertScoreAsync(score).ConfigureAwait(false) is { } standardised)
+                    await StoreStandardisedScoresAsync(table, new[] { (score.Id, standardised) }).ConfigureAwait(false);
+            }
         }
 
         private Task publishAsync(string channel, string message) =>

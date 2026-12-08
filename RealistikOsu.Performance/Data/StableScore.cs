@@ -10,7 +10,8 @@ namespace RealistikOsu.Performance.Data
             s.`300_count` AS Count300, s.`100_count` AS Count100, s.`50_count` AS Count50,
             s.katus_count AS CountKatu, s.gekis_count AS CountGeki, s.misses_count AS CountMiss,
             s.play_mode AS PlayMode, s.completed AS Completed, COALESCE(s.pp, 0) AS Pp, b.beatmap_id AS BeatmapId,
-            s.beatmap_md5 AS BeatmapMd5, b.dodge_the_beat AS DodgeTheBeat";
+            s.beatmap_md5 AS BeatmapMd5, b.dodge_the_beat AS DodgeTheBeat,
+            COALESCE(s.score, 0) AS TotalScore, s.standardised_score AS StandardisedScore";
 
         public long Id { get; set; }
 
@@ -54,5 +55,15 @@ namespace RealistikOsu.Performance.Data
         /// score servers keep its best plays, and the pp stays 0.
         /// </summary>
         public bool DodgeTheBeat { get; set; }
+
+        /// <summary>
+        /// The score as stable counted it.
+        /// </summary>
+        public long TotalScore { get; set; }
+
+        /// <summary>
+        /// The score in lazer's scoring, or <c>null</c> when it hasn't been converted.
+        /// </summary>
+        public long? StandardisedScore { get; set; }
     }
 }

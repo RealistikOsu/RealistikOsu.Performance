@@ -76,5 +76,16 @@ namespace RealistikOsu.Performance.Data
             2 => ("lazer_ap_stats", "ripple:leaderboard_lazer_ap"),
             _ => throw new ArgumentOutOfRangeException(nameof(variant), variant, null),
         };
+
+        /// <summary>
+        /// The totals and leaderboards of stable and lazer taken together, which exist for the same combinations as lazer's.
+        /// </summary>
+        public static (string StatsTable, string LeaderboardKey) CombinedNames(int variant) => variant switch
+        {
+            0 => ("combined_stats", "ripple:leaderboard_combined"),
+            1 => ("combined_rx_stats", "ripple:leaderboard_combined_relax"),
+            2 => ("combined_ap_stats", "ripple:leaderboard_combined_ap"),
+            _ => throw new ArgumentOutOfRangeException(nameof(variant), variant, null),
+        };
     }
 }

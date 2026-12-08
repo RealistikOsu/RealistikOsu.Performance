@@ -16,6 +16,14 @@ namespace RealistikOsu.Performance.Tests.Data
             Assert.That(Variants.OfMods(mods), Is.EqualTo(expected));
         }
 
+        [TestCase(0, "combined_stats", "ripple:leaderboard_combined")]
+        [TestCase(1, "combined_rx_stats", "ripple:leaderboard_combined_relax")]
+        [TestCase(2, "combined_ap_stats", "ripple:leaderboard_combined_ap")]
+        public void TestCombinedNames(int variant, string table, string board)
+        {
+            Assert.That(Variants.CombinedNames(variant), Is.EqualTo((table, board)));
+        }
+
         [Test]
         public void TestOnlyKnownTablesReachSql()
         {

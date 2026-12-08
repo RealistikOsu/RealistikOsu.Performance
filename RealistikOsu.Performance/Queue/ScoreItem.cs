@@ -6,6 +6,8 @@ namespace RealistikOsu.Performance.Queue
 {
     /// <summary>
     /// A score whose pp is to be calculated, pushed to Redis as JSON, e.g. <c>{"table":"scores_relax","score_id":123}</c>.
+    /// With the table <c>combined</c> it names a player instead, e.g. <c>{"table":"combined","user_id":1000}</c>, whose
+    /// combined totals are to be rebuilt after scores were removed or the player returned to the boards.
     /// </summary>
     public class ScoreItem : QueueItem
     {
@@ -17,6 +19,12 @@ namespace RealistikOsu.Performance.Queue
 
         [JsonProperty("score_id")]
         public long ScoreId { get; set; }
+
+        [JsonProperty("user_id")]
+        public int UserId { get; set; }
+
+        [JsonIgnore]
+        public bool IsCombined => Table == "combined";
 
         [JsonIgnore]
         public bool IsLazer => Table == Variants.LAZER_SCORES_TABLE;
@@ -31,6 +39,6 @@ namespace RealistikOsu.Performance.Queue
             ScoreId = scoreId;
         }
 
-        public override string ToString() => $"{Table}/{ScoreId}";
+        public override string ToString() => IsCombined ? $"{Table}/{UserId}" : $"{Table}/{ScoreId}";
     }
 }

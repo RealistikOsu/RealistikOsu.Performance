@@ -11,9 +11,10 @@ Pick one with `APP_COMPONENT` (or as the first argument).
 | Component | What it does |
 | --- | --- |
 | `api` | `GET /api/v1/status` and `POST /api/v1/calculate`, the old request and response bodies. |
-| `queue` | Reads scores from the Redis list `osu-queue:performance`, calculates their pp from the stored hit counts, writes it back and updates the player's totals and leaderboards. |
+| `queue` | Reads scores from the Redis list `osu-queue:performance`, calculates their pp from the stored hit counts, writes it back and updates the player's totals and leaderboards. A stable pass also gets its score in lazer's scoring. |
 | `deploy` | Recalculates every score of the modes and relax bits asked for, then every player. |
 | `lazer_deploy` | The same for osu!lazer scores. |
+| `combined_deploy` | Converts every stable best play that has no `standardised_score` yet, then builds everyone's combined totals and leaderboards. |
 | `recalc` | One player, every mode and variant. |
 | `recalc_zero` | Scores still on 0pp, then only their players. |
 
@@ -27,7 +28,19 @@ Push JSON onto the list with `LPUSH osu-queue:performance`. The worker reads the
 
 `table` is one of `scores`, `scores_relax`, `scores_ap` or `lazer_scores`. A failed item is retried three times.
 
+After removing a player's scores or putting them back on the boards, push their id instead to rebuild their combined totals in every mode and variant. Their stable best plays are settled first, so a removed best play hands over to the next one.
+
+```json
+{"table": "combined", "user_id": 1000}
+```
+
 A failed or quit play gets pp for the part of the map it reached. It counts towards nothing, so its player isn't rebuilt and nothing is published on `peppy:update_cached_stats`.
+
+### Combined leaderboards
+
+Whenever a player's stable or lazer totals are rebuilt, so are their combined ones (`combined_stats`, `combined_rx_stats`, `combined_ap_stats` and `ripple:leaderboard_combined[_relax|_ap]`). Only the best play by pp on each ranked or approved map counts, whichever client set it, weighted as lazer's totals are.
+
+To compare the two on map leaderboards, a stable score is converted with osu!'s own converter into `standardised_score`. Stable counts no combo score under relax and autopilot, so those are rougher estimates. osu! goes by the longest combo, while taiko loses most of its combo part.
 
 ### Difficulty cache
 

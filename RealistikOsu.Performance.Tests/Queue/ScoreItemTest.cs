@@ -18,6 +18,15 @@ namespace RealistikOsu.Performance.Tests.Queue
         }
 
         [Test]
+        public void TestReadsACombinedRebuild()
+        {
+            var item = JsonConvert.DeserializeObject<ScoreItem>("{\"table\":\"combined\",\"user_id\":1000}")!;
+
+            Assert.That(item.IsCombined, Is.True);
+            Assert.That(item.UserId, Is.EqualTo(1000));
+        }
+
+        [Test]
         public void TestSurvivesBeingRequeued()
         {
             var item = JsonConvert.DeserializeObject<ScoreItem>(JsonConvert.SerializeObject(new ScoreItem("lazer_scores", 9) { TotalRetries = 2 }))!;

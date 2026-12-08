@@ -67,6 +67,10 @@ namespace RealistikOsu.Performance
                     await RecalcCommands.LazerDeployAsync(createRecalculator(calculator, beatmaps), args).ConfigureAwait(false);
                     return 0;
 
+                case "combined_deploy":
+                    await RecalcCommands.CombinedDeployAsync(createRecalculator(calculator, beatmaps)).ConfigureAwait(false);
+                    return 0;
+
                 case "recalc":
                     await RecalcCommands.RecalcUserAsync(createRecalculator(calculator, beatmaps), args).ConfigureAwait(false);
                     return 0;
@@ -76,7 +80,7 @@ namespace RealistikOsu.Performance
                     return 0;
 
                 default:
-                    Console.Error.WriteLine($"unknown app component '{component}', expected api, queue, deploy, lazer_deploy, recalc or recalc_zero");
+                    Console.Error.WriteLine($"unknown app component '{component}', expected api, queue, deploy, lazer_deploy, combined_deploy, recalc or recalc_zero");
                     return 1;
             }
         }

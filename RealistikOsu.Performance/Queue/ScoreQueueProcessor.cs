@@ -28,6 +28,12 @@ namespace RealistikOsu.Performance.Queue
         {
             item.Tags = new[] { $"table:{item.Table}" };
 
+            if (item.IsCombined)
+            {
+                await recalculator.RecalculateCombinedUserAsync(item.UserId).ConfigureAwait(false);
+                return;
+            }
+
             if (item.IsLazer)
             {
                 var owner = await recalculator.RecalculateLazerScoreAsync(item.ScoreId).ConfigureAwait(false);

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using osu.Game.Beatmaps;
 using osu.Game.Online.API;
+using osu.Game.Rulesets.Scoring.Legacy;
 
 namespace RealistikOsu.Performance.Beatmaps
 {
@@ -33,5 +34,10 @@ namespace RealistikOsu.Performance.Beatmaps
         /// The map's conversions by ruleset and mods, kept as long as the parsed map is.
         /// </summary>
         internal ConcurrentDictionary<string, ConvertedMap> Conversions { get; } = new ConcurrentDictionary<string, ConvertedMap>();
+
+        /// <summary>
+        /// What ScoreV1 could give on the map by ruleset and mods, kept the same way.
+        /// </summary>
+        internal ConcurrentDictionary<string, LegacyScoreAttributes> LegacyAttributes { get; } = new ConcurrentDictionary<string, LegacyScoreAttributes>();
     }
 }

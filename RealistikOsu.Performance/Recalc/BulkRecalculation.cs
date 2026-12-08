@@ -60,6 +60,59 @@ namespace RealistikOsu.Performance.Recalc
             return scores.Select(s => s.UserId).ToHashSet();
         }
 
+        /// <summary>
+        /// Fills the converted score of the stable best plays that lack one.
+        /// </summary>
+        public async Task ConvertModeScoresAsync(int mode, int rx)
+        {
+            string table = Variants.ScoresTable(rx);
+
+            List<StableScore> scores;
+
+            using (var connection = await DatabaseAccess.GetConnectionAsync().ConfigureAwait(false))
+            {
+                scores = (await connection.QueryAsync<StableScore>(
+                    $@"{StableScore.SELECT} FROM {table} s INNER JOIN beatmaps b USING(beatmap_md5)
+                    WHERE s.completed = 3 AND s.play_mode = @mode AND s.standardised_score IS NULL AND b.dodge_the_beat = 0",
+                    new { mode }).ConfigureAwait(false)).ToList();
+            }
+
+            Console.WriteLine($"Converting {scores.Count} scores from {table} in mode {mode}");
+
+            scores = await keepCachedAsync(scores, s => s.BeatmapId).ConfigureAwait(false);
+
+            await forEachScoreAsync<StableScore, (long, long)>(scores,
+                async s => (s.Id, await recalculator.ConvertScoreAsync(s).ConfigureAwait(false)),
+                changes => recalculator.StoreStandardisedScoresAsync(table, changes)).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Builds the combined totals of everyone with a play that counts towards them, or totals left from one.
+        /// </summary>
+        public async Task RecalculateModeCombinedUsersAsync(int mode)
+        {
+            foreach (int variant in Variants.LazerVariants(mode))
+            {
+                string prefix = Variants.StatsPrefix(mode);
+                List<int> userIds;
+
+                using (var connection = await DatabaseAccess.GetConnectionAsync().ConfigureAwait(false))
+                {
+                    userIds = (await connection.QueryAsync<int>(
+                        $@"SELECT u.id FROM users u INNER JOIN (
+                            SELECT userid AS id FROM {Variants.ScoresTable(variant)} WHERE play_mode = @mode AND completed = 3 AND pp > 0
+                            UNION
+                            SELECT user_id FROM lazer_scores WHERE ruleset_id = @mode AND variant = @variant AND ranked_mods = 1 AND passed = 1 AND pp > 0
+                            UNION
+                            SELECT id FROM {Variants.CombinedNames(variant).StatsTable} WHERE pp_{prefix} > 0
+                        ) players USING(id)",
+                        new { mode, variant }).ConfigureAwait(false)).ToList();
+                }
+
+                await forEachAsync(userIds, user_parallelism, userId => recalculator.RecalculateCombinedUserAsync(userId, mode, variant)).ConfigureAwait(false);
+            }
+        }
+
         public async Task RecalculateModeUsersAsync(int mode, int rx)
         {
             List<int> userIds;
