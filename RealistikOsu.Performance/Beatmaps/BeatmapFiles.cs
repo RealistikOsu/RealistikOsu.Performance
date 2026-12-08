@@ -24,6 +24,7 @@ namespace RealistikOsu.Performance.Beatmaps
         private readonly HttpClient http;
         private readonly MemoryCache parsed;
         private readonly ConcurrentDictionary<int, Lazy<Task>> downloads = new ConcurrentDictionary<int, Lazy<Task>>();
+        private readonly ConcurrentDictionary<string, Lazy<Task<BeatmapFile>>> parsing = new ConcurrentDictionary<string, Lazy<Task<BeatmapFile>>>();
 
         public BeatmapFiles(string root, string baseUrl, long parsedCacheBytes)
         {
@@ -69,10 +70,20 @@ namespace RealistikOsu.Performance.Beatmaps
             if (parsed.TryGetValue(stamp, out BeatmapFile? cached) && cached != null)
                 return cached;
 
-            BeatmapFile file = await Task.Run(() => parse(path, beatmapId)).ConfigureAwait(false);
+            return await parsing.GetOrAdd(stamp, _ => new Lazy<Task<BeatmapFile>>(() => Task.Run(() =>
+            {
+                try
+                {
+                    BeatmapFile file = parse(path, beatmapId);
 
-            parsed.Set(stamp, file, new MemoryCacheEntryOptions { Size = Math.Max(file.Length, 1), SlidingExpiration = TimeSpan.FromHours(1) });
-            return file;
+                    parsed.Set(stamp, file, new MemoryCacheEntryOptions { Size = Math.Max(file.Length, 1), SlidingExpiration = TimeSpan.FromHours(1) });
+                    return file;
+                }
+                finally
+                {
+                    parsing.TryRemove(stamp, out Lazy<Task<BeatmapFile>>? _);
+                }
+            }))).Value.ConfigureAwait(false);
         }
 
         private static BeatmapFile parse(string path, int beatmapId)

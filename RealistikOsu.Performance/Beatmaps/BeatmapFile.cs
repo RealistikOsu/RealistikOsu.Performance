@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using osu.Game.Beatmaps;
 using osu.Game.Online.API;
 
@@ -27,5 +28,10 @@ namespace RealistikOsu.Performance.Beatmaps
         public APIFailTimes? FailTimes => null;
 
         public double HitLength => 0;
+
+        /// <summary>
+        /// The map's conversions by ruleset and mods, kept as long as the parsed map is.
+        /// </summary>
+        internal ConcurrentDictionary<string, ConvertedMap> Conversions { get; } = new ConcurrentDictionary<string, ConvertedMap>();
     }
 }

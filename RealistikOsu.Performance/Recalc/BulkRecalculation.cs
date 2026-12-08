@@ -32,8 +32,10 @@ namespace RealistikOsu.Performance.Recalc
 
         public void ThrowIfFailed()
         {
-            if (failures > 0)
-                throw new InvalidOperationException($"{failures} recalculations failed, see the log above.");
+            int failed = failures + recalculator.Unpublished;
+
+            if (failed > 0)
+                throw new InvalidOperationException($"{failed} recalculations failed, see the log above.");
         }
 
         /// <returns>The players whose scores were recalculated.</returns>
@@ -53,7 +55,7 @@ namespace RealistikOsu.Performance.Recalc
 
             scores = await keepCachedAsync(scores, s => s.BeatmapId).ConfigureAwait(false);
 
-            await forEachAsync(scores, Environment.ProcessorCount * 2, score => recalculator.RecalculateScoreAsync(table, score)).ConfigureAwait(false);
+            await forEachScoreAsync(scores, recalculator.RateScoreAsync, changes => recalculator.StoreScoresAsync(table, changes)).ConfigureAwait(false);
 
             return scores.Select(s => s.UserId).ToHashSet();
         }
@@ -92,7 +94,7 @@ namespace RealistikOsu.Performance.Recalc
 
             scores = await keepCachedAsync(scores, s => s.BeatmapId).ConfigureAwait(false);
 
-            await forEachAsync(scores, Environment.ProcessorCount * 2, score => recalculator.RecalculateLazerScoreAsync(score)).ConfigureAwait(false);
+            await forEachScoreAsync(scores, recalculator.RateLazerScoreAsync, recalculator.StoreLazerScoresAsync).ConfigureAwait(false);
 
             return scores.Select(s => (s.UserId, s.Variant)).ToHashSet();
         }
@@ -151,6 +153,38 @@ namespace RealistikOsu.Performance.Recalc
             var skipped = missing.ToHashSet();
 
             return scores.Where(s => !skipped.Contains(beatmapId(s))).OrderBy(beatmapId).ToList();
+        }
+
+        /// <summary>
+        /// Rates a chunk of scores at a time and stores what changed together, so it costs one disk flush rather than one each.
+        /// </summary>
+        private async Task forEachScoreAsync<TScore, TChange>(IReadOnlyCollection<TScore> scores, Func<TScore, Task<TChange?>> rate,
+                                                              Func<IReadOnlyCollection<TChange>, Task> store)
+            where TChange : struct
+        {
+            foreach (var chunk in scores.Chunk(chunk_size))
+            {
+                var changes = new ConcurrentQueue<TChange>();
+
+                await forEachAsync(chunk, Environment.ProcessorCount * 2, async score =>
+                {
+                    if (await rate(score).ConfigureAwait(false) is { } change)
+                        changes.Enqueue(change);
+                }).ConfigureAwait(false);
+
+                if (changes.IsEmpty)
+                    continue;
+
+                try
+                {
+                    await store(changes).ConfigureAwait(false);
+                }
+                catch (Exception e)
+                {
+                    Interlocked.Add(ref failures, changes.Count);
+                    Console.WriteLine($"Couldn't store {changes.Count} recalculated scores: {e}");
+                }
+            }
         }
 
         private async Task forEachAsync<T>(IReadOnlyCollection<T> items, int parallelism, Func<T, Task> action)

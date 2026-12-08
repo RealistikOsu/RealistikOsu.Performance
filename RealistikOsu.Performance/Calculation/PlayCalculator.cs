@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using osu.Game.Beatmaps;
 using osu.Game.Database;
+using osu.Game.Rulesets;
 using osu.Game.Rulesets.Mods;
 using osu.Game.Rulesets.Objects;
 using osu.Game.Rulesets.Difficulty;
@@ -51,11 +52,26 @@ namespace RealistikOsu.Performance.Calculation
             else
                 attributes = await difficulty.GetAsync(file, ruleset, input.Mods).ConfigureAwait(false);
 
-            var playable = working.GetPlayableBeatmap(ruleset.RulesetInfo, input.Mods);
-            var processor = ruleset.CreateScoreProcessor();
-            processor.ApplyBeatmap(playable);
+            // WindUp, WindDown and Adaptive Speed take their rate from the map they were applied to, so it can't be reused.
+            bool reusable = !input.Unfinished && !input.Mods.Any(m => m is ModTimeRamp or ModAdaptiveSpeed);
 
-            var maximum = processor.MaximumStatistics;
+            string conversionKey = $"{input.RulesetId}:{DifficultyCache.ModKey(input.Mods)}";
+
+            if (!reusable || !file.Conversions.TryGetValue(conversionKey, out var converted))
+            {
+                converted = convert(ruleset, working, input.Mods);
+
+                if (reusable)
+                {
+                    // The calculate endpoint takes any mod settings, so there is no end to the keys one map can collect.
+                    if (file.Conversions.Count >= 64)
+                        file.Conversions.Clear();
+
+                    file.Conversions[conversionKey] = converted;
+                }
+            }
+
+            var maximum = converted.MaximumStatistics;
             var statistics = input.Statistics != null
                 ? HitStatistics.Complete(input.Statistics, maximum)
                 : HitStatistics.FromAccuracy(input.RulesetId, maximum, input.Accuracy, input.Misses, input.PassedObjects);
@@ -78,7 +94,7 @@ namespace RealistikOsu.Performance.Calculation
                 Passed = true,
             };
 
-            score.Accuracy = StandardisedScoreMigrationTools.ComputeAccuracy(score, processor);
+            score.Accuracy = StandardisedScoreMigrationTools.ComputeAccuracy(score, ruleset.CreateScoreProcessor());
 
             var performance = ruleset.CreatePerformanceCalculator()?.Calculate(score, attributes);
 
@@ -88,9 +104,18 @@ namespace RealistikOsu.Performance.Calculation
             return new PlayResult(
                 finite(attributes.StarRating),
                 finite(performance.Total),
-                approachRate(input.RulesetId, playable.Difficulty, input.Mods),
-                overallDifficulty(input.RulesetId, playable.Difficulty, input.Mods),
+                approachRate(input.RulesetId, converted.Difficulty, input.Mods),
+                overallDifficulty(input.RulesetId, converted.Difficulty, input.Mods),
                 attributes.MaxCombo);
+        }
+
+        private static ConvertedMap convert(Ruleset ruleset, WorkingBeatmap working, Mod[] mods)
+        {
+            var playable = working.GetPlayableBeatmap(ruleset.RulesetInfo, mods);
+            var processor = ruleset.CreateScoreProcessor();
+            processor.ApplyBeatmap(playable);
+
+            return new ConvertedMap(processor.MaximumStatistics, playable.Difficulty);
         }
 
         private static DifficultyAttributes difficultyAtObject(DifficultyCalculator calculator, osu.Game.Rulesets.Mods.Mod[] mods, int passedObjects)

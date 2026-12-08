@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Dapper;
 using MySqlConnector;
@@ -25,8 +26,14 @@ namespace RealistikOsu.Performance.Recalc
 
         private readonly PlayCalculator calculator;
         private readonly IConnectionMultiplexer redis;
+        private int unpublished;
 
         public BeatmapFiles Beatmaps { get; }
+
+        /// <summary>
+        /// Scores whose new pp was stored but never reached the score servers.
+        /// </summary>
+        public int Unpublished => unpublished;
 
         public ScoreRecalculator(PlayCalculator calculator, BeatmapFiles beatmaps, IConnectionMultiplexer redis)
         {
@@ -61,7 +68,13 @@ namespace RealistikOsu.Performance.Recalc
 
         public async Task RecalculateScoreAsync(string table, StableScore score)
         {
-            int rx = Variants.RxOfScoresTable(table);
+            if (await RateScoreAsync(score).ConfigureAwait(false) is { } change)
+                await StoreScoresAsync(table, new[] { change }).ConfigureAwait(false);
+        }
+
+        /// <returns>The score with the pp it should have, or <c>null</c> when it has that already.</returns>
+        public async Task<(StableScore Score, double Pp)?> RateScoreAsync(StableScore score)
+        {
             double pp = 0;
 
             if (!score.DodgeTheBeat)
@@ -85,28 +98,56 @@ namespace RealistikOsu.Performance.Recalc
             }
 
             if (Math.Abs(pp - score.Pp) < 0.005)
-                return;
+                return null;
+
+            return (score, pp);
+        }
+
+        /// <summary>
+        /// Writes rated stable scores in one commit, then tells the score servers about the best plays among them.
+        /// </summary>
+        public async Task StoreScoresAsync(string table, IReadOnlyCollection<(StableScore Score, double Pp)> changes)
+        {
+            int rx = Variants.RxOfScoresTable(table);
 
             using (var connection = await DatabaseAccess.GetConnectionAsync().ConfigureAwait(false))
             {
-                await connection.ExecuteAsync($"UPDATE {table} SET pp = @pp WHERE id = @id", new { pp, id = score.Id }).ConfigureAwait(false);
+                using var transaction = changes.Count > 1 ? await connection.BeginTransactionAsync().ConfigureAwait(false) : null;
+
+                await connection.ExecuteAsync($"UPDATE {table} SET pp = @pp WHERE id = @id",
+                    changes.Select(c => new { pp = c.Pp, id = c.Score.Id }), transaction).ConfigureAwait(false);
+
+                if (transaction != null)
+                    await transaction.CommitAsync().ConfigureAwait(false);
             }
 
-            // Only a player's best play is cached.
-            if (score.Completed == 3)
+            foreach (var (score, pp) in changes)
             {
-                await publishAsync("cache:update_score_pp", new JObject
+                // Only a player's best play is cached.
+                if (score.Completed == 3)
                 {
-                    ["beatmap_id"] = score.BeatmapId,
-                    ["user_id"] = score.UserId,
-                    ["score_id"] = score.Id,
-                    ["new_pp"] = pp,
-                    ["mode_vn"] = score.PlayMode,
-                    ["relax"] = rx,
-                }.ToString(Formatting.None)).ConfigureAwait(false);
-            }
+                    // The pp is committed, so a rerun would see no change and the rest of the batch must go out now.
+                    try
+                    {
+                        await publishAsync("cache:update_score_pp", new JObject
+                        {
+                            ["beatmap_id"] = score.BeatmapId,
+                            ["user_id"] = score.UserId,
+                            ["score_id"] = score.Id,
+                            ["new_pp"] = pp,
+                            ["mode_vn"] = score.PlayMode,
+                            ["relax"] = rx,
+                        }.ToString(Formatting.None)).ConfigureAwait(false);
+                    }
+                    catch (Exception e) when (e is RedisException or RedisTimeoutException)
+                    {
+                        Interlocked.Increment(ref unpublished);
+                        Console.WriteLine($"Stored the pp of score ID {score.Id} but couldn't publish it: {e.Message}");
+                    }
+                }
 
-            Console.WriteLine($"Recalculated score ID {score.Id} (mode: {score.PlayMode}) | {score.Pp} -> {pp}");
+                Console.WriteLine($"Recalculated score ID {score.Id} (mode: {score.PlayMode}) | {score.Pp} -> {pp}");
+            }
         }
 
         /// <returns>
@@ -129,6 +170,13 @@ namespace RealistikOsu.Performance.Recalc
         }
 
         public async Task RecalculateLazerScoreAsync(LazerScore score)
+        {
+            if (await RateLazerScoreAsync(score).ConfigureAwait(false) is { } change)
+                await StoreLazerScoresAsync(new[] { change }).ConfigureAwait(false);
+        }
+
+        /// <returns>The score with what it should have, or <c>null</c> when it has that already.</returns>
+        public async Task<(LazerScore Score, double Pp, bool RankedMods)?> RateLazerScoreAsync(LazerScore score)
         {
             var ruleset = Rulesets.ById(score.RulesetId);
 
@@ -161,14 +209,24 @@ namespace RealistikOsu.Performance.Recalc
             }
 
             if (Math.Abs(pp - score.Pp) < 0.005 && rankedMods == score.RankedMods)
-                return;
+                return null;
 
+            return (score, pp, rankedMods);
+        }
+
+        public async Task StoreLazerScoresAsync(IReadOnlyCollection<(LazerScore Score, double Pp, bool RankedMods)> changes)
+        {
             using var connection = await DatabaseAccess.GetConnectionAsync().ConfigureAwait(false);
+            using var transaction = changes.Count > 1 ? await connection.BeginTransactionAsync().ConfigureAwait(false) : null;
 
             await connection.ExecuteAsync("UPDATE lazer_scores SET pp = @pp, ranked_mods = @rankedMods WHERE id = @id",
-                new { pp, rankedMods, id = score.Id }).ConfigureAwait(false);
+                changes.Select(c => new { pp = c.Pp, rankedMods = c.RankedMods, id = c.Score.Id }), transaction).ConfigureAwait(false);
 
-            Console.WriteLine($"Recalculated lazer score ID {score.Id} (mode: {score.RulesetId}) | {score.Pp} -> {pp}");
+            if (transaction != null)
+                await transaction.CommitAsync().ConfigureAwait(false);
+
+            foreach (var (score, pp, _) in changes)
+                Console.WriteLine($"Recalculated lazer score ID {score.Id} (mode: {score.RulesetId}) | {score.Pp} -> {pp}");
         }
 
         /// <summary>
@@ -190,11 +248,14 @@ namespace RealistikOsu.Performance.Recalc
                 AND b.dodge_the_beat = 0
                 ORDER BY s.pp DESC LIMIT 100", new { userId, mode }).ConfigureAwait(false)).ToList();
 
-            int scoreCount = await connection.ExecuteScalarAsync<int>(
-                $@"SELECT COUNT(s.id) FROM {table} s INNER JOIN beatmaps b USING(beatmap_md5)
-                WHERE s.userid = @userId AND s.completed = 3 AND s.play_mode = @mode AND b.ranked IN (3, 2)
-                AND b.dodge_the_beat = 0",
-                new { userId, mode }).ConfigureAwait(false);
+            // Fewer than the limit means those were all of them.
+            int scoreCount = top.Count < 100
+                ? top.Count
+                : await connection.ExecuteScalarAsync<int>(
+                    $@"SELECT COUNT(s.id) FROM {table} s INNER JOIN beatmaps b USING(beatmap_md5)
+                    WHERE s.userid = @userId AND s.completed = 3 AND s.play_mode = @mode AND b.ranked IN (3, 2)
+                    AND b.dodge_the_beat = 0",
+                    new { userId, mode }).ConfigureAwait(false);
 
             int newPp = PerformanceTotals.Weighted(top.Select(p => p.Pp).ToList(), scoreCount);
             float newAccuracy = PerformanceTotals.Accuracy(top.Select(p => p.Accuracy).ToList());
@@ -340,11 +401,18 @@ namespace RealistikOsu.Performance.Recalc
                 }
             }
 
+            if (bests.Count == 0 && others.Count == 0)
+                return;
+
+            using var transaction = await connection.BeginTransactionAsync().ConfigureAwait(false);
+
             foreach (var ids in bests.Chunk(status_batch_size))
-                await connection.ExecuteAsync($"UPDATE {table} SET completed = 3 WHERE id IN @ids", new { ids }).ConfigureAwait(false);
+                await connection.ExecuteAsync($"UPDATE {table} SET completed = 3 WHERE id IN @ids", new { ids }, transaction).ConfigureAwait(false);
 
             foreach (var ids in others.Chunk(status_batch_size))
-                await connection.ExecuteAsync($"UPDATE {table} SET completed = 2 WHERE id IN @ids", new { ids }).ConfigureAwait(false);
+                await connection.ExecuteAsync($"UPDATE {table} SET completed = 2 WHERE id IN @ids", new { ids }, transaction).ConfigureAwait(false);
+
+            await transaction.CommitAsync().ConfigureAwait(false);
         }
 
         private Task publishAsync(string channel, string message) =>

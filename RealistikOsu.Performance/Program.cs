@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using osu.Server.QueueProcessor;
@@ -46,8 +47,17 @@ namespace RealistikOsu.Performance
                     return 0;
 
                 case "queue":
-                    new ScoreQueueProcessor(createRecalculator(calculator, beatmaps)).Run(cancellation.Token);
-                    return 0;
+                    {
+                        // Without this a redeploy kills the worker with scores already taken off the queue.
+                        using var terminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, context =>
+                        {
+                            context.Cancel = true;
+                            cancellation.Cancel();
+                        });
+
+                        new ScoreQueueProcessor(createRecalculator(calculator, beatmaps)).Run(cancellation.Token);
+                        return 0;
+                    }
 
                 case "deploy":
                     await RecalcCommands.DeployAsync(createRecalculator(calculator, beatmaps), args).ConfigureAwait(false);

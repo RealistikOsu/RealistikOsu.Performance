@@ -42,7 +42,7 @@ namespace RealistikOsu.Performance.Calculation
             if (mods.Any(m => m is ModClassic))
                 return mods;
 
-            var classic = ruleset.CreateAllMods().OfType<ModClassic>().FirstOrDefault();
+            var classic = ruleset.CreateMod<ModClassic>();
             return classic == null ? mods : mods.Append(classic).ToArray();
         }
 

@@ -7,6 +7,7 @@
         <ImplicitUsings>disable</ImplicitUsings>
         <RootNamespace>RealistikOsu.Performance</RootNamespace>
         <AssemblyName>RealistikOsu.Performance</AssemblyName>
+        <ServerGarbageCollection>false</ServerGarbageCollection>
     </PropertyGroup>
 
     <ItemGroup>

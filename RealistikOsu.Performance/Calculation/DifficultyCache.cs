@@ -45,7 +45,7 @@ namespace RealistikOsu.Performance.Calculation
         public async Task<DifficultyAttributes> GetAsync(BeatmapFile file, Ruleset ruleset, Mod[] mods)
         {
             var calculator = ruleset.CreateDifficultyCalculator(file.Working);
-            string key = $"performance:difficulty:{ruleset.RulesetInfo.OnlineID}:{calculator.Version}:{file.Checksum}:{modKey(mods)}";
+            string key = $"performance:difficulty:{ruleset.RulesetInfo.OnlineID}:{calculator.Version}:{file.Checksum}:{ModKey(mods)}";
 
             if (memory.TryGetValue(key, out CachedAttributes? cached) && cached != null)
             {
@@ -98,12 +98,18 @@ namespace RealistikOsu.Performance.Calculation
             if (redis == null)
                 return null;
 
-            RedisValue value = await redis.StringGetAsync(key).ConfigureAwait(false);
+            try
+            {
+                RedisValue value = await redis.StringGetAsync(key).ConfigureAwait(false);
 
-            if (value.IsNullOrEmpty)
+                return value.IsNullOrEmpty ? null : Deserialise(value.ToString(), file);
+            }
+            catch (Exception e) when (e is RedisException or RedisTimeoutException)
+            {
+                // Sharing is optional, so a stalled Redis mustn't turn a play into one worth no pp.
+                Console.WriteLine($"Couldn't read shared difficulty attributes: {e.Message}");
                 return null;
-
-            return Deserialise(value.ToString(), file);
+            }
         }
 
         private async Task writeRedisAsync(string key, DifficultyAttributes attributes)
@@ -111,7 +117,14 @@ namespace RealistikOsu.Performance.Calculation
             if (redis == null)
                 return;
 
-            await redis.StringSetAsync(key, Serialise(attributes), redisTtl).ConfigureAwait(false);
+            try
+            {
+                await redis.StringSetAsync(key, Serialise(attributes), redisTtl).ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is RedisException or RedisTimeoutException)
+            {
+                Console.WriteLine($"Couldn't share difficulty attributes: {e.Message}");
+            }
         }
 
         /// <summary>
@@ -133,7 +146,7 @@ namespace RealistikOsu.Performance.Calculation
         /// <summary>
         /// Mods that can't change difficulty are left out so plays that differ only by them share an entry.
         /// </summary>
-        private static string modKey(Mod[] mods) =>
+        internal static string ModKey(Mod[] mods) =>
             string.Join(',', mods
                              .Where(m => m is not (ModNoFail or ModSuddenDeath or ModPerfect))
                              .Select(m => new APIMod(m))
