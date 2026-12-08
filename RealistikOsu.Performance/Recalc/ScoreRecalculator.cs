@@ -130,7 +130,7 @@ namespace RealistikOsu.Performance.Recalc
                 await transaction.CommitAsync().ConfigureAwait(false);
         }
 
-        // A score that can't be converted is only left off the combined map leaderboard, which mustn't cost it its pp
+        // A score that can't be converted is only left off the overall map leaderboard, which mustn't cost it its pp
         // or hold up its player's totals.
         private async Task<long?> tryConvertScoreAsync(StableScore score)
         {
@@ -278,7 +278,6 @@ namespace RealistikOsu.Performance.Recalc
         public async Task RecalculateUserAsync(int userId, int mode, int rx, string? beatmapMd5 = null)
         {
             string table = Variants.ScoresTable(rx);
-            string prefix = Variants.StatsPrefix(mode);
 
             using var connection = await DatabaseAccess.GetConnectionAsync().ConfigureAwait(false);
 
@@ -305,25 +304,9 @@ namespace RealistikOsu.Performance.Recalc
             int newPp = PerformanceTotals.Weighted(top.Select(p => p.Pp).ToList(), scoreCount);
             float newAccuracy = PerformanceTotals.Accuracy(top.Select(p => p.Accuracy).ToList());
 
-            await connection.ExecuteAsync($"UPDATE {Variants.StatsTable(rx)} SET pp_{prefix} = @newPp, avg_accuracy_{prefix} = @newAccuracy WHERE id = @userId",
-                new { newPp, newAccuracy, userId }).ConfigureAwait(false);
+            await storeTotalsAsync(connection, userId, Client.Stable, rx, mode, newPp, newAccuracy).ConfigureAwait(false);
 
-            var user = await connection.QuerySingleAsync<UserInfo>(
-                "SELECT users.country AS Country, users.privileges AS Privileges FROM users INNER JOIN users_stats USING(id) WHERE id = @userId",
-                new { userId }).ConfigureAwait(false);
-
-            var db = redis.GetDatabase();
-
-            // Only unrestricted players are on the boards.
-            if ((user.Privileges & 1) > 0)
-            {
-                string board = $"ripple:{Variants.LeaderboardKey(rx)}:{prefix}";
-
-                await db.SortedSetAddAsync(board, userId.ToString(), newPp).ConfigureAwait(false);
-                await db.SortedSetAddAsync($"{board}:{user.Country.ToLowerInvariant()}", userId.ToString(), newPp).ConfigureAwait(false);
-            }
-
-            await RecalculateCombinedUserAsync(userId, mode, rx).ConfigureAwait(false);
+            await RecalculateOverallUserAsync(userId, mode, rx).ConfigureAwait(false);
 
             await publishAsync("peppy:update_cached_stats", userId.ToString()).ConfigureAwait(false);
 
@@ -349,9 +332,11 @@ namespace RealistikOsu.Performance.Recalc
                 ORDER BY best.pp DESC
                 LIMIT 1000", new { userId, mode, variant }).ConfigureAwait(false)).ToList();
 
-            int newPp = await storeTotalsAsync(connection, userId, mode, Variants.LazerNames(variant), plays).ConfigureAwait(false);
+            var (newPp, accuracy) = PerformanceTotals.Lazer(plays.Select(p => (p.Pp, p.Accuracy)).ToList());
 
-            await RecalculateCombinedUserAsync(userId, mode, variant).ConfigureAwait(false);
+            await storeTotalsAsync(connection, userId, Client.Lazer, variant, mode, newPp, accuracy).ConfigureAwait(false);
+
+            await RecalculateOverallUserAsync(userId, mode, variant).ConfigureAwait(false);
 
             await publishAsync("peppy:update_cached_stats", userId.ToString()).ConfigureAwait(false);
 
@@ -359,10 +344,10 @@ namespace RealistikOsu.Performance.Recalc
         }
 
         /// <summary>
-        /// Rebuilds a player's combined totals in every mode and variant. Their stable best plays are settled first, as
+        /// Rebuilds a player's overall totals in every mode and variant. Their stable best plays are settled first, as
         /// scores can be removed without another play on the map taking their place.
         /// </summary>
-        public async Task RecalculateCombinedUserAsync(int userId)
+        public async Task RecalculateOverallUserAsync(int userId)
         {
             using var connection = await DatabaseAccess.GetConnectionAsync().ConfigureAwait(false);
 
@@ -376,15 +361,15 @@ namespace RealistikOsu.Performance.Recalc
                     if (promoted.Count > 0)
                         await convertNewBestsAsync(connection, table, promoted).ConfigureAwait(false);
 
-                    await RecalculateCombinedUserAsync(userId, mode, variant).ConfigureAwait(false);
+                    await RecalculateOverallUserAsync(userId, mode, variant).ConfigureAwait(false);
                 }
             }
         }
 
         /// <summary>
-        /// Rebuilds a player's combined totals from their best play on each ranked map, whether stable or lazer set it.
+        /// Rebuilds a player's overall totals from their best play on each ranked map, whether stable or lazer set it.
         /// </summary>
-        public async Task RecalculateCombinedUserAsync(int userId, int mode, int variant)
+        public async Task RecalculateOverallUserAsync(int userId, int mode, int variant)
         {
             // Stable asks for relax and autopilot in every mode, but not every mode has a board for them.
             if (!Variants.LazerVariants(mode).Contains(variant))
@@ -415,46 +400,45 @@ namespace RealistikOsu.Performance.Recalc
                 ORDER BY best.pp DESC
                 LIMIT 1000", new { userId, mode, variant }).ConfigureAwait(false)).ToList();
 
-            int newPp = await storeTotalsAsync(connection, userId, mode, Variants.CombinedNames(variant), plays).ConfigureAwait(false);
-
-            Console.WriteLine($"Recalculated combined user {userId} in mode {mode} (variant: {variant}) | pp: {newPp}");
-        }
-
-        /// <returns>The player's new pp.</returns>
-        private async Task<int> storeTotalsAsync(MySqlConnection connection, int userId, int mode, (string StatsTable, string LeaderboardKey) names,
-                                                 IReadOnlyCollection<BestPlay> plays)
-        {
-            string prefix = Variants.StatsPrefix(mode);
             var (newPp, accuracy) = PerformanceTotals.Lazer(plays.Select(p => (p.Pp, p.Accuracy)).ToList());
 
+            await storeTotalsAsync(connection, userId, Client.Overall, variant, mode, newPp, accuracy).ConfigureAwait(false);
+
+            Console.WriteLine($"Recalculated overall user {userId} in mode {mode} (variant: {variant}) | pp: {newPp}");
+        }
+
+        /// <summary>
+        /// Writes a player's pp and accuracy and puts the pp on the global and country leaderboards.
+        /// </summary>
+        private async Task storeTotalsAsync(MySqlConnection connection, int userId, Client client, int variant, int mode, int pp, float accuracy)
+        {
+            // Stable asks for relax and autopilot in modes that have no row for them, which leaves this nothing to update.
             await connection.ExecuteAsync(
-                $@"INSERT INTO {names.StatsTable} (id, username, pp_{prefix}, avg_accuracy_{prefix})
-                SELECT id, username, @newPp, @accuracy FROM users WHERE id = @userId
-                ON DUPLICATE KEY UPDATE pp_{prefix} = @newPp, avg_accuracy_{prefix} = @accuracy",
-                new { newPp, accuracy, userId }).ConfigureAwait(false);
+                @"UPDATE user_stats SET pp = @pp, accuracy = @accuracy
+                WHERE user_id = @userId AND client = @client AND variant = @variant AND mode = @mode",
+                new { pp, accuracy, userId, client, variant, mode }).ConfigureAwait(false);
 
             var user = await connection.QuerySingleAsync<UserInfo>("SELECT country AS Country, privileges AS Privileges FROM users WHERE id = @userId", new { userId }).ConfigureAwait(false);
 
+            // Only unrestricted players are on the boards.
+            if ((user.Privileges & 1) == 0)
+                return;
+
             var db = redis.GetDatabase();
+            string board = $"{Variants.LeaderboardKey(client, variant)}:{Variants.ModeKey(mode)}";
+            string countryBoard = $"{board}:{user.Country.ToLowerInvariant()}";
 
-            if ((user.Privileges & 1) > 0)
+            // The stable boards keep a player who is down to no pp, the others drop them.
+            if (pp > 0 || client == Client.Stable)
             {
-                string board = $"{names.LeaderboardKey}:{prefix}";
-                string countryBoard = $"{board}:{user.Country.ToLowerInvariant()}";
-
-                if (newPp > 0)
-                {
-                    await db.SortedSetAddAsync(board, userId.ToString(), newPp).ConfigureAwait(false);
-                    await db.SortedSetAddAsync(countryBoard, userId.ToString(), newPp).ConfigureAwait(false);
-                }
-                else
-                {
-                    await db.SortedSetRemoveAsync(board, userId.ToString()).ConfigureAwait(false);
-                    await db.SortedSetRemoveAsync(countryBoard, userId.ToString()).ConfigureAwait(false);
-                }
+                await db.SortedSetAddAsync(board, userId.ToString(), pp).ConfigureAwait(false);
+                await db.SortedSetAddAsync(countryBoard, userId.ToString(), pp).ConfigureAwait(false);
             }
-
-            return newPp;
+            else
+            {
+                await db.SortedSetRemoveAsync(board, userId.ToString()).ConfigureAwait(false);
+                await db.SortedSetRemoveAsync(countryBoard, userId.ToString()).ConfigureAwait(false);
+            }
         }
 
         /// <summary>

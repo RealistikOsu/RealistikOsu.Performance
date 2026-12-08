@@ -55,10 +55,10 @@ namespace RealistikOsu.Performance.Recalc
         }
 
         /// <summary>
-        /// Converts every stable best play that has no lazer score yet, then builds everyone's combined totals and
+        /// Converts every stable best play that has no lazer score yet, then builds everyone's overall totals and
         /// leaderboards. Run again, it converts only what is still missing.
         /// </summary>
-        public static async Task CombinedDeployAsync(ScoreRecalculator recalculator)
+        public static async Task OverallDeployAsync(ScoreRecalculator recalculator)
         {
             var bulk = new BulkRecalculation(recalculator);
 
@@ -67,7 +67,7 @@ namespace RealistikOsu.Performance.Recalc
                 for (int rx = 0; rx < 3; rx++)
                     await bulk.ConvertModeScoresAsync(mode, rx).ConfigureAwait(false);
 
-                await bulk.RecalculateModeCombinedUsersAsync(mode).ConfigureAwait(false);
+                await bulk.RecalculateModeOverallUsersAsync(mode).ConfigureAwait(false);
             }
 
             bulk.ThrowIfFailed();

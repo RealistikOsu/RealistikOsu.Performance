@@ -16,12 +16,25 @@ namespace RealistikOsu.Performance.Tests.Data
             Assert.That(Variants.OfMods(mods), Is.EqualTo(expected));
         }
 
-        [TestCase(0, "combined_stats", "ripple:leaderboard_combined")]
-        [TestCase(1, "combined_rx_stats", "ripple:leaderboard_combined_relax")]
-        [TestCase(2, "combined_ap_stats", "ripple:leaderboard_combined_ap")]
-        public void TestCombinedNames(int variant, string table, string board)
+        [TestCase(Client.Stable, 0, "ripple:leaderboard")]
+        [TestCase(Client.Stable, 1, "ripple:leaderboard_relax")]
+        [TestCase(Client.Stable, 2, "ripple:leaderboard_ap")]
+        [TestCase(Client.Lazer, 0, "ripple:leaderboard_lazer")]
+        [TestCase(Client.Lazer, 1, "ripple:leaderboard_lazer_relax")]
+        [TestCase(Client.Lazer, 2, "ripple:leaderboard_lazer_ap")]
+        [TestCase(Client.Overall, 0, "ripple:leaderboard_all")]
+        [TestCase(Client.Overall, 1, "ripple:leaderboard_all_relax")]
+        [TestCase(Client.Overall, 2, "ripple:leaderboard_all_ap")]
+        public void TestLeaderboardKey(Client client, int variant, string board)
         {
-            Assert.That(Variants.CombinedNames(variant), Is.EqualTo((table, board)));
+            Assert.That(Variants.LeaderboardKey(client, variant), Is.EqualTo(board));
+        }
+
+        // The numbers are what user_stats stores and the other services read.
+        [Test]
+        public void TestClientNumbers()
+        {
+            Assert.That(new[] { (int)Client.Stable, (int)Client.Lazer, (int)Client.Overall }, Is.EqualTo(new[] { 0, 1, 2 }));
         }
 
         [Test]

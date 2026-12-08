@@ -28,9 +28,9 @@ namespace RealistikOsu.Performance.Queue
         {
             item.Tags = new[] { $"table:{item.Table}" };
 
-            if (item.IsCombined)
+            if (item.IsOverall)
             {
-                await recalculator.RecalculateCombinedUserAsync(item.UserId).ConfigureAwait(false);
+                await recalculator.RecalculateOverallUserAsync(item.UserId).ConfigureAwait(false);
                 return;
             }
 

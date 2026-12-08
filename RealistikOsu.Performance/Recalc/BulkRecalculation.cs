@@ -5,7 +5,6 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Dapper;
-using MySqlConnector;
 using osu.Server.QueueProcessor;
 using RealistikOsu.Performance.Data;
 
@@ -20,7 +19,6 @@ namespace RealistikOsu.Performance.Recalc
         private const int chunk_size = 100;
         private const int map_fetch_parallelism = 8;
         private const int user_parallelism = 16;
-        private const string no_such_table = "42S02";
 
         private readonly ScoreRecalculator recalculator;
         private int failures;
@@ -87,13 +85,12 @@ namespace RealistikOsu.Performance.Recalc
         }
 
         /// <summary>
-        /// Builds the combined totals of everyone with a play that counts towards them, or totals left from one.
+        /// Builds the overall totals of everyone with a play that counts towards them, or totals left from one.
         /// </summary>
-        public async Task RecalculateModeCombinedUsersAsync(int mode)
+        public async Task RecalculateModeOverallUsersAsync(int mode)
         {
             foreach (int variant in Variants.LazerVariants(mode))
             {
-                string prefix = Variants.StatsPrefix(mode);
                 List<int> userIds;
 
                 using (var connection = await DatabaseAccess.GetConnectionAsync().ConfigureAwait(false))
@@ -104,12 +101,12 @@ namespace RealistikOsu.Performance.Recalc
                             UNION
                             SELECT user_id FROM lazer_scores WHERE ruleset_id = @mode AND variant = @variant AND ranked_mods = 1 AND passed = 1 AND pp > 0
                             UNION
-                            SELECT id FROM {Variants.CombinedNames(variant).StatsTable} WHERE pp_{prefix} > 0
+                            SELECT user_id FROM user_stats WHERE client = @client AND variant = @variant AND mode = @mode AND pp > 0
                         ) players USING(id)",
-                        new { mode, variant }).ConfigureAwait(false)).ToList();
+                        new { mode, variant, client = Client.Overall }).ConfigureAwait(false)).ToList();
                 }
 
-                await forEachAsync(userIds, user_parallelism, userId => recalculator.RecalculateCombinedUserAsync(userId, mode, variant)).ConfigureAwait(false);
+                await forEachAsync(userIds, user_parallelism, userId => recalculator.RecalculateOverallUserAsync(userId, mode, variant)).ConfigureAwait(false);
             }
         }
 
@@ -131,18 +128,11 @@ namespace RealistikOsu.Performance.Recalc
         {
             List<LazerScore> scores;
 
-            try
+            using (var connection = await DatabaseAccess.GetConnectionAsync().ConfigureAwait(false))
             {
-                using var connection = await DatabaseAccess.GetConnectionAsync().ConfigureAwait(false);
-
                 scores = (await connection.QueryAsync<LazerScore>(
                     $@"{LazerScore.SELECT} WHERE l.ruleset_id = @mode AND l.passed = 1 AND b.ranked IN (2, 3) {(onlyZero ? "AND l.pp = 0" : string.Empty)}",
                     new { mode }).ConfigureAwait(false)).ToList();
-            }
-            catch (MySqlException e) when (e.SqlState == no_such_table)
-            {
-                // The lazer tables haven't been migrated, so there's nothing to recalculate.
-                return new HashSet<(int, int)>();
             }
 
             scores = await keepCachedAsync(scores, s => s.BeatmapId).ConfigureAwait(false);
@@ -156,23 +146,15 @@ namespace RealistikOsu.Performance.Recalc
         {
             foreach (int variant in Variants.LazerVariants(mode))
             {
-                string prefix = Variants.StatsPrefix(mode);
                 List<int> userIds;
 
-                try
+                using (var connection = await DatabaseAccess.GetConnectionAsync().ConfigureAwait(false))
                 {
-                    using var connection = await DatabaseAccess.GetConnectionAsync().ConfigureAwait(false);
-
                     userIds = (await connection.QueryAsync<int>(
-                        $@"SELECT user_id FROM lazer_scores WHERE ruleset_id = @mode AND variant = @variant AND ranked_mods = 1 AND passed = 1 AND pp > 0
+                        @"SELECT user_id FROM lazer_scores WHERE ruleset_id = @mode AND variant = @variant AND ranked_mods = 1 AND passed = 1 AND pp > 0
                         UNION
-                        SELECT id FROM {Variants.LazerNames(variant).StatsTable} WHERE pp_{prefix} > 0",
-                        new { mode, variant }).ConfigureAwait(false)).ToList();
-                }
-                catch (MySqlException e) when (e.SqlState == no_such_table)
-                {
-                    // The lazer tables haven't been migrated, so there are no lazer players.
-                    return;
+                        SELECT user_id FROM user_stats WHERE client = @client AND variant = @variant AND mode = @mode AND pp > 0",
+                        new { mode, variant, client = Client.Lazer }).ConfigureAwait(false)).ToList();
                 }
 
                 await forEachAsync(userIds, user_parallelism, userId => recalculator.RecalculateLazerUserAsync(userId, mode, variant)).ConfigureAwait(false);

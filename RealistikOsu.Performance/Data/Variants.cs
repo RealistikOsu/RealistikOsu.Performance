@@ -3,8 +3,8 @@ using System;
 namespace RealistikOsu.Performance.Data
 {
     /// <summary>
-    /// The three stable leaderboards are told apart by a number: 0 vanilla, 1 relax and 2 autopilot.
-    /// Each has its own scores table, stats table and Redis leaderboard.
+    /// The variants are told apart by a number: 0 vanilla, 1 relax and 2 autopilot.
+    /// Each has its own stable scores table and Redis leaderboards.
     /// </summary>
     public static class Variants
     {
@@ -34,23 +34,29 @@ namespace RealistikOsu.Performance.Data
             _ => throw new ArgumentException($"Unknown scores table '{table}'.", nameof(table)),
         };
 
-        public static string StatsTable(int rx) => rx switch
+        public static string LeaderboardKey(Client client, int variant)
         {
-            0 => "users_stats",
-            1 => "rx_stats",
-            2 => "ap_stats",
-            _ => throw new ArgumentOutOfRangeException(nameof(rx), rx, null),
-        };
+            string board = client switch
+            {
+                Client.Stable => "ripple:leaderboard",
+                Client.Lazer => "ripple:leaderboard_lazer",
+                Client.Overall => "ripple:leaderboard_all",
+                _ => throw new ArgumentOutOfRangeException(nameof(client), client, null),
+            };
 
-        public static string LeaderboardKey(int rx) => rx switch
-        {
-            0 => "leaderboard",
-            1 => "leaderboard_relax",
-            2 => "leaderboard_ap",
-            _ => throw new ArgumentOutOfRangeException(nameof(rx), rx, null),
-        };
+            return variant switch
+            {
+                0 => board,
+                1 => $"{board}_relax",
+                2 => $"{board}_ap",
+                _ => throw new ArgumentOutOfRangeException(nameof(variant), variant, null),
+            };
+        }
 
-        public static string StatsPrefix(int mode) => mode switch
+        /// <summary>
+        /// How a mode is named at the end of a leaderboard key.
+        /// </summary>
+        public static string ModeKey(int mode) => mode switch
         {
             0 => "std",
             1 => "taiko",
@@ -67,25 +73,6 @@ namespace RealistikOsu.Performance.Data
             0 => new[] { 0, 1, 2 },
             1 or 2 => new[] { 0, 1 },
             _ => new[] { 0 },
-        };
-
-        public static (string StatsTable, string LeaderboardKey) LazerNames(int variant) => variant switch
-        {
-            0 => ("lazer_stats", "ripple:leaderboard_lazer"),
-            1 => ("lazer_rx_stats", "ripple:leaderboard_lazer_relax"),
-            2 => ("lazer_ap_stats", "ripple:leaderboard_lazer_ap"),
-            _ => throw new ArgumentOutOfRangeException(nameof(variant), variant, null),
-        };
-
-        /// <summary>
-        /// The totals and leaderboards of stable and lazer taken together, which exist for the same combinations as lazer's.
-        /// </summary>
-        public static (string StatsTable, string LeaderboardKey) CombinedNames(int variant) => variant switch
-        {
-            0 => ("combined_stats", "ripple:leaderboard_combined"),
-            1 => ("combined_rx_stats", "ripple:leaderboard_combined_relax"),
-            2 => ("combined_ap_stats", "ripple:leaderboard_combined_ap"),
-            _ => throw new ArgumentOutOfRangeException(nameof(variant), variant, null),
         };
     }
 }

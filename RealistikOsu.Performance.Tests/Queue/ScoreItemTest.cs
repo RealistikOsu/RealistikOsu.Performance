@@ -18,11 +18,11 @@ namespace RealistikOsu.Performance.Tests.Queue
         }
 
         [Test]
-        public void TestReadsACombinedRebuild()
+        public void TestReadsAOverallRebuild()
         {
-            var item = JsonConvert.DeserializeObject<ScoreItem>("{\"table\":\"combined\",\"user_id\":1000}")!;
+            var item = JsonConvert.DeserializeObject<ScoreItem>("{\"table\":\"overall\",\"user_id\":1000}")!;
 
-            Assert.That(item.IsCombined, Is.True);
+            Assert.That(item.IsOverall, Is.True);
             Assert.That(item.UserId, Is.EqualTo(1000));
         }
 
