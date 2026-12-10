@@ -565,7 +565,7 @@ namespace RealistikOsu.Performance.Recalc
             string song = await connection.ExecuteScalarAsync<string?>(
                 "SELECT song_name FROM beatmaps WHERE beatmap_md5 = @md5 LIMIT 1", new { md5 = score.BeatmapMd5 }).ConfigureAwait(false) ?? score.BeatmapMd5;
             string mods = string.Concat(JArray.Parse(score.Mods).Select(m => (string?)m["acronym"]));
-            string detail = $"USA Autobahn: The user attempted to submit a score with PP higher than the PP cap. {song} +{mods} ({pp:F2}pp) ID: {score.Id} (lazer score gate)";
+            string detail = $"Performance queue: The user submitted a lazer score with PP higher than the PP cap. {song} +{mods} ({pp:F2}pp) ID: {score.Id}";
 
             await connection.ExecuteAsync(
                 "UPDATE users SET privileges = privileges & ~1, ban_datetime = UNIX_TIMESTAMP(), ban_reason = @summary WHERE id = @userId",
@@ -598,7 +598,7 @@ namespace RealistikOsu.Performance.Recalc
                 ["description"] = $"{username} ({userId}) has just been restricted for {summary}!",
                 ["author"] = new JObject
                 {
-                    ["name"] = "DPRK Score Server",
+                    ["name"] = "Performance Queue",
                     ["icon_url"] = "https://cdn3.iconfinder.com/data/icons/bold-blue-glyphs-free-samples/32/Info_Circle_Symbol_Information_Letter-512.png",
                 },
                 ["footer"] = new JObject { ["text"] = "This is an automated action performed by the server." },
