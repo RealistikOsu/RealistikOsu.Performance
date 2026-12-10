@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net.Http;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Dapper;
@@ -23,6 +25,11 @@ namespace RealistikOsu.Performance.Recalc
     public sealed class ScoreRecalculator
     {
         private const int status_batch_size = 1000;
+
+        // The account score servers act as, as on stable.
+        private const int bot_user_id = 999;
+
+        private static readonly HttpClient webhook = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
 
         private readonly PlayCalculator calculator;
         private readonly IConnectionMultiplexer redis;
@@ -207,18 +214,18 @@ namespace RealistikOsu.Performance.Recalc
             if (score == null)
                 return null;
 
-            await RecalculateLazerScoreAsync(score).ConfigureAwait(false);
+            // A new pass over the cap restricts its player, like stable's submit gate. Recalculations never restrict.
+            if (await rateLazerScoreAsync(score, restrictOverCap: score.Passed).ConfigureAwait(false) is { } change)
+                await StoreLazerScoresAsync(new[] { change }).ConfigureAwait(false);
+
             return score.Passed ? new ScoreOwner(score.UserId, score.RulesetId, score.Variant) : null;
         }
 
-        public async Task RecalculateLazerScoreAsync(LazerScore score)
-        {
-            if (await RateLazerScoreAsync(score).ConfigureAwait(false) is { } change)
-                await StoreLazerScoresAsync(new[] { change }).ConfigureAwait(false);
-        }
-
         /// <returns>The score with what it should have, or <c>null</c> when it has that already.</returns>
-        public async Task<(LazerScore Score, double Pp, bool RankedMods)?> RateLazerScoreAsync(LazerScore score)
+        public Task<(LazerScore Score, double Pp, bool RankedMods)?> RateLazerScoreAsync(LazerScore score) =>
+            rateLazerScoreAsync(score, restrictOverCap: false);
+
+        private async Task<(LazerScore Score, double Pp, bool RankedMods)?> rateLazerScoreAsync(LazerScore score, bool restrictOverCap)
         {
             var ruleset = Rulesets.ById(score.RulesetId);
 
@@ -243,11 +250,17 @@ namespace RealistikOsu.Performance.Recalc
             double pp = Math.Round(calculation.Pp, 2);
             bool rankedMods = LazerMods.IsRanked(score.RulesetId, score.Mods);
 
-            // Over the cap the score keeps no pp, rather than the play restricting its player.
             if (pp > 0 && await exceedsPpCapAsync(score, pp).ConfigureAwait(false))
             {
-                Console.WriteLine($"Lazer score ID {score.Id} from user {score.UserId} is {pp}pp, over the cap; leaving it without pp");
-                pp = 0;
+                if (restrictOverCap)
+                {
+                    await restrictOverCapAsync(score, pp).ConfigureAwait(false);
+                }
+                else
+                {
+                    Console.WriteLine($"Lazer score ID {score.Id} from user {score.UserId} is {pp}pp, over the cap; leaving it without pp");
+                    pp = 0;
+                }
             }
 
             if (Math.Abs(pp - score.Pp) < 0.005 && rankedMods == score.RankedMods)
@@ -533,8 +546,88 @@ namespace RealistikOsu.Performance.Recalc
             }
         }
 
+        /// <summary>
+        /// Restricts the player as stable's score server does for a play over the pp cap, and takes them off every leaderboard.
+        /// </summary>
+        private async Task restrictOverCapAsync(LazerScore score, double pp)
+        {
+            const string summary = "Surpassing PP cap as unverified!";
+
+            using var connection = await DatabaseAccess.GetConnectionAsync().ConfigureAwait(false);
+
+            var user = await connection.QuerySingleAsync<RestrictedUser>(
+                "SELECT username AS Username, country AS Country, privileges AS Privileges FROM users WHERE id = @userId",
+                new { userId = score.UserId }).ConfigureAwait(false);
+
+            if ((user.Privileges & 1) == 0)
+                return;
+
+            string song = await connection.ExecuteScalarAsync<string?>(
+                "SELECT song_name FROM beatmaps WHERE beatmap_md5 = @md5 LIMIT 1", new { md5 = score.BeatmapMd5 }).ConfigureAwait(false) ?? score.BeatmapMd5;
+            string mods = string.Concat(JArray.Parse(score.Mods).Select(m => (string?)m["acronym"]));
+            string detail = $"USA Autobahn: The user attempted to submit a score with PP higher than the PP cap. {song} +{mods} ({pp:F2}pp) ID: {score.Id} (lazer score gate)";
+
+            await connection.ExecuteAsync(
+                "UPDATE users SET privileges = privileges & ~1, ban_datetime = UNIX_TIMESTAMP(), ban_reason = @summary WHERE id = @userId",
+                new { summary, userId = score.UserId }).ConfigureAwait(false);
+            await connection.ExecuteAsync(
+                "INSERT INTO ban_logs (from_id, to_id, summary, detail) VALUES (@botId, @userId, @summary, @detail)",
+                new { botId = bot_user_id, userId = score.UserId, summary, detail }).ConfigureAwait(false);
+
+            await publishAsync("peppy:ban", score.UserId.ToString()).ConfigureAwait(false);
+
+            var db = redis.GetDatabase();
+            foreach (string board in Variants.AllLeaderboards(user.Country))
+                await db.SortedSetRemoveAsync(board, score.UserId.ToString()).ConfigureAwait(false);
+
+            await announceRestrictionAsync(user.Username, score.UserId, summary).ConfigureAwait(false);
+
+            Console.WriteLine($"Restricted user {score.UserId} for lazer score ID {score.Id} at {pp}pp, over the cap");
+        }
+
+        // The restriction stands whether or not staff hear about it, so a webhook that fails is only logged.
+        private static async Task announceRestrictionAsync(string username, int userId, string summary)
+        {
+            if (string.IsNullOrEmpty(Settings.AdminWebhookUrl))
+                return;
+
+            var embed = new JObject
+            {
+                ["title"] = "User Edited!",
+                ["color"] = 4360181,
+                ["description"] = $"{username} ({userId}) has just been restricted for {summary}!",
+                ["author"] = new JObject
+                {
+                    ["name"] = "USA Score Server",
+                    ["icon_url"] = "https://cdn3.iconfinder.com/data/icons/bold-blue-glyphs-free-samples/32/Info_Circle_Symbol_Information_Letter-512.png",
+                },
+                ["footer"] = new JObject { ["text"] = "This is an automated action performed by the server." },
+            };
+            var body = new JObject { ["embeds"] = new JArray(embed) };
+
+            try
+            {
+                using var response = await webhook.PostAsync(Settings.AdminWebhookUrl,
+                    new StringContent(body.ToString(Formatting.None), Encoding.UTF8, "application/json")).ConfigureAwait(false);
+                response.EnsureSuccessStatusCode();
+            }
+            catch (Exception e) when (e is HttpRequestException or TaskCanceledException)
+            {
+                Console.WriteLine($"Restricted user {userId} but couldn't post to the admin webhook: {e.Message}");
+            }
+        }
+
         private Task publishAsync(string channel, string message) =>
             redis.GetSubscriber().PublishAsync(RedisChannel.Literal(channel), message);
+
+        private sealed class RestrictedUser
+        {
+            public string Username { get; set; } = string.Empty;
+
+            public string Country { get; set; } = string.Empty;
+
+            public long Privileges { get; set; }
+        }
 
         private sealed class UserInfo
         {

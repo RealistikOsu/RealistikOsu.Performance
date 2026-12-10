@@ -13,6 +13,11 @@ namespace RealistikOsu.Performance
         /// </summary>
         public static int VerifiedBadgeId => int.Parse(get("VERIFIED_BADGE_ID", "0"));
 
+        /// <summary>
+        /// Discord webhook told when a lazer play over the pp cap restricts its player. Empty for none.
+        /// </summary>
+        public static string AdminWebhookUrl => get("ADMIN_WEBHOOK_URL", string.Empty);
+
         public static string ApiHost => get("API_HOST", "127.0.0.1");
 
         public static int ApiPort => int.Parse(get("API_PORT", "8080"));

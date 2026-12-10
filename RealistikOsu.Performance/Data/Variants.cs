@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace RealistikOsu.Performance.Data
 {
@@ -51,6 +52,25 @@ namespace RealistikOsu.Performance.Data
                 2 => $"{board}_ap",
                 _ => throw new ArgumentOutOfRangeException(nameof(variant), variant, null),
             };
+        }
+
+        /// <summary>
+        /// Every global and country leaderboard a player can be on, for taking a restricted player off all of them.
+        /// </summary>
+        public static IEnumerable<string> AllLeaderboards(string country)
+        {
+            foreach (var client in Enum.GetValues<Client>())
+            {
+                for (int variant = 0; variant < 3; variant++)
+                {
+                    for (int mode = 0; mode < 4; mode++)
+                    {
+                        string board = $"{LeaderboardKey(client, variant)}:{ModeKey(mode)}";
+                        yield return board;
+                        yield return $"{board}:{country.ToLowerInvariant()}";
+                    }
+                }
+            }
         }
 
         /// <summary>

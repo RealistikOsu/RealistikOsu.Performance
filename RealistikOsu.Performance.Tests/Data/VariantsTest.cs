@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using NUnit.Framework;
 using RealistikOsu.Performance.Data;
 
@@ -43,6 +44,18 @@ namespace RealistikOsu.Performance.Tests.Data
             Assert.That(Variants.RxOfScoresTable("scores_ap"), Is.EqualTo(2));
             Assert.Throws<ArgumentException>(() => Variants.RxOfScoresTable("scores; DROP TABLE users"));
             Assert.Throws<ArgumentException>(() => Variants.RxOfScoresTable("lazer_scores"));
+        }
+
+        [Test]
+        public void TestAllLeaderboardsCoverEveryClientVariantModeAndCountry()
+        {
+            var boards = Variants.AllLeaderboards("PL").ToList();
+
+            Assert.That(boards, Has.Count.EqualTo(72));
+            Assert.That(boards, Is.Unique);
+            Assert.That(boards, Does.Contain("ripple:leaderboard:std"));
+            Assert.That(boards, Does.Contain("ripple:leaderboard_lazer_relax:std:pl"));
+            Assert.That(boards, Does.Contain("ripple:leaderboard_all_ap:mania:pl"));
         }
     }
 }
