@@ -598,7 +598,7 @@ namespace RealistikOsu.Performance.Recalc
                 ["description"] = $"{username} ({userId}) has just been restricted for {summary}!",
                 ["author"] = new JObject
                 {
-                    ["name"] = "USA Score Server",
+                    ["name"] = "DPRK Score Server",
                     ["icon_url"] = "https://cdn3.iconfinder.com/data/icons/bold-blue-glyphs-free-samples/32/Info_Circle_Symbol_Information_Letter-512.png",
                 },
                 ["footer"] = new JObject { ["text"] = "This is an automated action performed by the server." },

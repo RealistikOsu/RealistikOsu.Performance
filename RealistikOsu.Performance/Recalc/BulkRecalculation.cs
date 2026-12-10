@@ -20,6 +20,9 @@ namespace RealistikOsu.Performance.Recalc
         private const int map_fetch_parallelism = 8;
         private const int user_parallelism = 16;
 
+        // Seconds. These read whole tables, which takes longer than the driver's 30 s default while the server is busy.
+        private const int bulk_query_timeout = 600;
+
         private readonly ScoreRecalculator recalculator;
         private int failures;
 
@@ -48,7 +51,7 @@ namespace RealistikOsu.Performance.Recalc
                 scores = (await connection.QueryAsync<StableScore>(
                     $@"{StableScore.SELECT} FROM {table} s INNER JOIN beatmaps b USING(beatmap_md5)
                     WHERE s.completed IN (2, 3) AND s.play_mode = @mode {(onlyZero ? "AND s.pp = 0 AND b.ranked IN (2, 3)" : string.Empty)}
-                    ORDER BY s.pp DESC", new { mode }).ConfigureAwait(false)).ToList();
+                    ORDER BY s.pp DESC", new { mode }, commandTimeout: bulk_query_timeout).ConfigureAwait(false)).ToList();
             }
 
             scores = await keepCachedAsync(scores, s => s.BeatmapId).ConfigureAwait(false);
@@ -72,7 +75,7 @@ namespace RealistikOsu.Performance.Recalc
                 scores = (await connection.QueryAsync<StableScore>(
                     $@"{StableScore.SELECT} FROM {table} s INNER JOIN beatmaps b USING(beatmap_md5)
                     WHERE s.completed = 3 AND s.play_mode = @mode AND s.standardised_score IS NULL AND b.dodge_the_beat = 0",
-                    new { mode }).ConfigureAwait(false)).ToList();
+                    new { mode }, commandTimeout: bulk_query_timeout).ConfigureAwait(false)).ToList();
             }
 
             Console.WriteLine($"Converting {scores.Count} scores from {table} in mode {mode}");
@@ -103,7 +106,7 @@ namespace RealistikOsu.Performance.Recalc
                             UNION
                             SELECT user_id FROM user_stats WHERE client = @client AND variant = @variant AND mode = @mode AND pp > 0
                         ) players USING(id)",
-                        new { mode, variant, client = Client.Overall }).ConfigureAwait(false)).ToList();
+                        new { mode, variant, client = Client.Overall }, commandTimeout: bulk_query_timeout).ConfigureAwait(false)).ToList();
                 }
 
                 await forEachAsync(userIds, user_parallelism, userId => recalculator.RecalculateOverallUserAsync(userId, mode, variant)).ConfigureAwait(false);
@@ -115,7 +118,7 @@ namespace RealistikOsu.Performance.Recalc
             List<int> userIds;
 
             using (var connection = await DatabaseAccess.GetConnectionAsync().ConfigureAwait(false))
-                userIds = (await connection.QueryAsync<int>("SELECT id FROM users").ConfigureAwait(false)).ToList();
+                userIds = (await connection.QueryAsync<int>("SELECT id FROM users", commandTimeout: bulk_query_timeout).ConfigureAwait(false)).ToList();
 
             await RecalculateUsersAsync(userIds, mode, rx).ConfigureAwait(false);
         }
@@ -132,7 +135,7 @@ namespace RealistikOsu.Performance.Recalc
             {
                 scores = (await connection.QueryAsync<LazerScore>(
                     $@"{LazerScore.SELECT} WHERE l.ruleset_id = @mode AND l.passed = 1 AND b.ranked IN (2, 3) {(onlyZero ? "AND l.pp = 0" : string.Empty)}",
-                    new { mode }).ConfigureAwait(false)).ToList();
+                    new { mode }, commandTimeout: bulk_query_timeout).ConfigureAwait(false)).ToList();
             }
 
             scores = await keepCachedAsync(scores, s => s.BeatmapId).ConfigureAwait(false);
@@ -154,7 +157,7 @@ namespace RealistikOsu.Performance.Recalc
                         @"SELECT user_id FROM lazer_scores WHERE ruleset_id = @mode AND variant = @variant AND ranked_mods = 1 AND passed = 1 AND pp > 0
                         UNION
                         SELECT user_id FROM user_stats WHERE client = @client AND variant = @variant AND mode = @mode AND pp > 0",
-                        new { mode, variant, client = Client.Lazer }).ConfigureAwait(false)).ToList();
+                        new { mode, variant, client = Client.Lazer }, commandTimeout: bulk_query_timeout).ConfigureAwait(false)).ToList();
                 }
 
                 await forEachAsync(userIds, user_parallelism, userId => recalculator.RecalculateLazerUserAsync(userId, mode, variant)).ConfigureAwait(false);
