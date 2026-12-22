@@ -100,7 +100,7 @@ namespace RealistikOsu.Performance.Api
                 return null;
 
             var statsd = new DogStatsdService();
-            statsd.Configure(new StatsdConfig { StatsdServerName = Settings.StatsdHost, StatsdPort = Settings.StatsdPort });
+            statsd.Configure(new StatsdConfig());
             return statsd;
         }
     }

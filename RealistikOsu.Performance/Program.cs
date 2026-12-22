@@ -43,8 +43,11 @@ namespace RealistikOsu.Performance
             switch (component)
             {
                 case "api":
-                    await ApiHost.RunAsync(calculator).ConfigureAwait(false);
-                    return 0;
+                    {
+                        using var relay = StatsdRelay.Start();
+                        await ApiHost.RunAsync(calculator).ConfigureAwait(false);
+                        return 0;
+                    }
 
                 case "queue":
                     {
@@ -55,6 +58,7 @@ namespace RealistikOsu.Performance
                             cancellation.Cancel();
                         });
 
+                        using var relay = StatsdRelay.Start();
                         new ScoreQueueProcessor(createRecalculator(calculator, beatmaps)).Run(cancellation.Token);
                         return 0;
                     }

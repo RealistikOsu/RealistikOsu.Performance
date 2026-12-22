@@ -54,8 +54,6 @@ namespace RealistikOsu.Performance
 
             if (!string.IsNullOrEmpty(redisHost) && !string.IsNullOrEmpty(redisPort) && !redisHost.Contains(':'))
                 Environment.SetEnvironmentVariable("REDIS_HOST", $"{redisHost}:{redisPort}");
-
-            setDefault("DD_AGENT_HOST", Environment.GetEnvironmentVariable("STATSD_HOST"));
         }
 
         private static string get(string name, string fallback)
