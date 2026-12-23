@@ -433,10 +433,11 @@ namespace RealistikOsu.Performance.Recalc
 
         private async Task placeOnBoardAsync(MySqlConnection connection, int userId, string board, int pp, bool keep)
         {
-            var user = await connection.QuerySingleAsync<UserInfo>("SELECT country AS Country, privileges AS Privileges FROM users WHERE id = @userId", new { userId }).ConfigureAwait(false);
+            var user = await connection.QuerySingleAsync<BoardPlayer>(
+                "SELECT country AS Country, privileges AS Privileges, latest_activity AS LatestActivity FROM users WHERE id = @userId",
+                new { userId }).ConfigureAwait(false);
 
-            // Only unrestricted players are on the boards.
-            if ((user.Privileges & 1) == 0)
+            if (user.IsRestricted || user.IsInactive(DateTimeOffset.UtcNow))
                 return;
 
             var db = redis.GetDatabase();
@@ -698,13 +699,6 @@ namespace RealistikOsu.Performance.Recalc
         {
             public string Username { get; set; } = string.Empty;
 
-            public string Country { get; set; } = string.Empty;
-
-            public long Privileges { get; set; }
-        }
-
-        private sealed class UserInfo
-        {
             public string Country { get; set; } = string.Empty;
 
             public long Privileges { get; set; }
