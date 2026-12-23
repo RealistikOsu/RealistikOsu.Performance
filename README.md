@@ -26,7 +26,7 @@ Push JSON onto the list with `LPUSH osu-queue:performance`. The worker reads the
 {"table": "scores_relax", "score_id": 123456}
 ```
 
-`table` is one of `scores`, `scores_relax`, `scores_ap` or `lazer_scores`. A failed item is retried three times.
+`table` is one of `scores`, `scores_relax`, `scores_ap` or `lazer_scores`. A failed item is retried three times. Every 15 minutes the worker also queues passes of the last day on ranked and approved maps that are still on 0pp, with `"recalc": true`. An item with that never restricts its player for going over the pp cap.
 
 After removing a player's scores or putting them back on the boards, push their id instead to rebuild their overall totals in every mode and variant. Their stable best plays are settled first, so a removed best play hands over to the next one.
 

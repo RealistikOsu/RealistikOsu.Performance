@@ -36,7 +36,7 @@ namespace RealistikOsu.Performance.Queue
 
             if (item.IsLazer)
             {
-                var owner = await recalculator.RecalculateLazerScoreAsync(item.ScoreId).ConfigureAwait(false);
+                var owner = await recalculator.RecalculateLazerScoreAsync(item.ScoreId, restrictOverCap: !item.Recalc).ConfigureAwait(false);
 
                 if (owner != null)
                     await recalculator.RecalculateLazerUserAsync(owner.UserId, owner.Mode, owner.Variant).ConfigureAwait(false);

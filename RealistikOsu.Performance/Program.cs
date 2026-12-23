@@ -59,7 +59,10 @@ namespace RealistikOsu.Performance
                         });
 
                         using var relay = StatsdRelay.Start();
-                        new ScoreQueueProcessor(createRecalculator(calculator, beatmaps)).Run(cancellation.Token);
+                        var queue = new ScoreQueueProcessor(createRecalculator(calculator, beatmaps));
+                        var unrated = new UnratedScores(queue).RunAsync(cancellation.Token);
+                        queue.Run(cancellation.Token);
+                        await unrated.ConfigureAwait(false);
                         return 0;
                     }
 

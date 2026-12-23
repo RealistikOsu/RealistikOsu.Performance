@@ -203,7 +203,7 @@ namespace RealistikOsu.Performance.Recalc
         /// The score's owner, whose totals the pp counts towards, or <c>null</c> when the score is missing, failed, quit or
         /// isn't on a ranked or approved map.
         /// </returns>
-        public async Task<ScoreOwner?> RecalculateLazerScoreAsync(long scoreId)
+        public async Task<ScoreOwner?> RecalculateLazerScoreAsync(long scoreId, bool restrictOverCap)
         {
             using var connection = await DatabaseAccess.GetConnectionAsync().ConfigureAwait(false);
 
@@ -215,7 +215,7 @@ namespace RealistikOsu.Performance.Recalc
                 return null;
 
             // A new pass over the cap restricts its player, like stable's submit gate. Recalculations never restrict.
-            if (await rateLazerScoreAsync(score, restrictOverCap: score.Passed).ConfigureAwait(false) is { } change)
+            if (await rateLazerScoreAsync(score, restrictOverCap && score.Passed).ConfigureAwait(false) is { } change)
                 await StoreLazerScoresAsync(new[] { change }).ConfigureAwait(false);
 
             return score.Passed ? new ScoreOwner(score.UserId, score.RulesetId, score.Variant) : null;

@@ -23,6 +23,12 @@ namespace RealistikOsu.Performance.Queue
         [JsonProperty("user_id")]
         public int UserId { get; set; }
 
+        /// <summary>
+        /// Set when the score isn't a new submission. Only a new one restricts its player for going over the pp cap.
+        /// </summary>
+        [JsonProperty("recalc")]
+        public bool Recalc { get; set; }
+
         [JsonIgnore]
         public bool IsOverall => Table == "overall";
 
