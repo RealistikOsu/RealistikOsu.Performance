@@ -15,6 +15,7 @@ Pick one with `APP_COMPONENT` (or as the first argument).
 | `deploy` | Recalculates every score of the modes and relax bits asked for, then every player. |
 | `lazer_deploy` | The same for osu!lazer scores. |
 | `overall_deploy` | Converts every stable best play that has no `standardised_score` yet, then builds everyone's overall totals and leaderboards. |
+| `mania_keys_deploy` | Builds everyone's 4K and 7K mania totals and leaderboards, with the overall mania ones. |
 | `recalc` | One player, every mode and variant. |
 | `recalc_zero` | Scores still on 0pp, then only their players. |
 

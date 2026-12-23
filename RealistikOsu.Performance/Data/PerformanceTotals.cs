@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using RealistikOsu.Performance.Calculation;
 
 namespace RealistikOsu.Performance.Data
 {
@@ -65,5 +67,35 @@ namespace RealistikOsu.Performance.Data
 
             return ((int)MathF.Round(weightedPp + bonus, MidpointRounding.AwayFromZero), accuracy);
         }
+
+        /// <summary>
+        /// A player's pp and accuracy in percent over the plays they set with one number of keys, by the rules their mania
+        /// totals on that client go by.
+        /// </summary>
+        /// <param name="plays">Every play that counts towards the player's mania totals, on either client.</param>
+        public static (int Pp, float Accuracy) OfKeys(IEnumerable<ManiaPlay> plays, Client client, int keys)
+        {
+            // Stable stores a single best play per map, and one that gives no pp still counts towards the bonus there.
+            if (client == Client.Stable)
+            {
+                var stable = bestFirst(plays.Where(p => p.Client == Client.Stable), keys);
+                var top = stable.Take(100).ToList();
+
+                return (Weighted(top.Select(p => p.Pp).ToList(), stable.Count), Accuracy(top.Select(p => p.Accuracy).ToList()));
+            }
+
+            var onePerMap = plays.Where(p => p.Pp > 0 && (client == Client.Overall || p.Client == client))
+                                 .GroupBy(p => p.BeatmapMd5)
+                                 .Select(onMap => onMap.MaxBy(p => p.Pp)!);
+
+            return Lazer(bestFirst(onePerMap, keys).Take(1000).Select(p => (p.Pp, p.Accuracy / 100)).ToList());
+        }
+
+        private static List<ManiaPlay> bestFirst(IEnumerable<ManiaPlay> plays, int keys) =>
+            plays.Where(p => keysOf(p) == keys).OrderByDescending(p => p.Pp).ToList();
+
+        private static int? keysOf(ManiaPlay play) => play.MapKeys is { } mapKeys
+            ? ManiaKeys.OfPlay(mapKeys, play.Converted, ModFactory.Create(Rulesets.ById(3), play.Mods, play.ModsJson, null, false))
+            : null;
     }
 }

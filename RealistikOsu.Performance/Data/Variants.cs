@@ -55,6 +55,11 @@ namespace RealistikOsu.Performance.Data
         }
 
         /// <summary>
+        /// The board of the mania plays set with one number of keys.
+        /// </summary>
+        public static string ManiaKeysLeaderboard(Client client, int keys) => $"{LeaderboardKey(client, 0)}:{ModeKey(3)}_{keys}k";
+
+        /// <summary>
         /// Every global and country leaderboard a player can be on, for taking a restricted player off all of them.
         /// </summary>
         public static IEnumerable<string> AllLeaderboards(string country)
@@ -69,6 +74,13 @@ namespace RealistikOsu.Performance.Data
                         yield return board;
                         yield return $"{board}:{country.ToLowerInvariant()}";
                     }
+                }
+
+                foreach (int keys in ManiaKeys.Ranked)
+                {
+                    string board = ManiaKeysLeaderboard(client, keys);
+                    yield return board;
+                    yield return $"{board}:{country.ToLowerInvariant()}";
                 }
             }
         }

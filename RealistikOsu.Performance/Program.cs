@@ -78,6 +78,10 @@ namespace RealistikOsu.Performance
                     await RecalcCommands.OverallDeployAsync(createRecalculator(calculator, beatmaps)).ConfigureAwait(false);
                     return 0;
 
+                case "mania_keys_deploy":
+                    await RecalcCommands.ManiaKeysDeployAsync(createRecalculator(calculator, beatmaps)).ConfigureAwait(false);
+                    return 0;
+
                 case "recalc":
                     await RecalcCommands.RecalcUserAsync(createRecalculator(calculator, beatmaps), args).ConfigureAwait(false);
                     return 0;
@@ -87,7 +91,7 @@ namespace RealistikOsu.Performance
                     return 0;
 
                 default:
-                    Console.Error.WriteLine($"unknown app component '{component}', expected api, queue, deploy, lazer_deploy, overall_deploy, recalc or recalc_zero");
+                    Console.Error.WriteLine($"unknown app component '{component}', expected api, queue, deploy, lazer_deploy, overall_deploy, mania_keys_deploy, recalc or recalc_zero");
                     return 1;
             }
         }

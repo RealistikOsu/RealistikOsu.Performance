@@ -73,6 +73,16 @@ namespace RealistikOsu.Performance.Recalc
             bulk.ThrowIfFailed();
         }
 
+        /// <summary>
+        /// Builds everyone's 4K and 7K mania totals and leaderboards, which come with the overall mania ones.
+        /// </summary>
+        public static async Task ManiaKeysDeployAsync(ScoreRecalculator recalculator)
+        {
+            var bulk = new BulkRecalculation(recalculator);
+            await bulk.RecalculateModeOverallUsersAsync(3).ConfigureAwait(false);
+            bulk.ThrowIfFailed();
+        }
+
         public static async Task RecalcUserAsync(ScoreRecalculator recalculator, string[] args)
         {
             int userId = int.Parse(ask(args, 0, "Enter the user ID of the user to recalculate: ").Trim());

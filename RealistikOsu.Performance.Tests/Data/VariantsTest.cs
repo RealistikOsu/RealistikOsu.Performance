@@ -51,11 +51,13 @@ namespace RealistikOsu.Performance.Tests.Data
         {
             var boards = Variants.AllLeaderboards("PL").ToList();
 
-            Assert.That(boards, Has.Count.EqualTo(72));
+            Assert.That(boards, Has.Count.EqualTo(84));
             Assert.That(boards, Is.Unique);
             Assert.That(boards, Does.Contain("ripple:leaderboard:std"));
             Assert.That(boards, Does.Contain("ripple:leaderboard_lazer_relax:std:pl"));
             Assert.That(boards, Does.Contain("ripple:leaderboard_all_ap:mania:pl"));
+            Assert.That(boards, Does.Contain("ripple:leaderboard_all:mania_4k"));
+            Assert.That(boards, Does.Contain("ripple:leaderboard:mania_7k:pl"));
         }
     }
 }

@@ -408,6 +408,9 @@ namespace RealistikOsu.Performance.Recalc
 
             await storeTotalsAsync(connection, userId, Client.Overall, variant, mode, newPp, accuracy).ConfigureAwait(false);
 
+            if (mode == 3)
+                await recalculateManiaKeysAsync(connection, userId).ConfigureAwait(false);
+
             Console.WriteLine($"Recalculated overall user {userId} in mode {mode} (variant: {variant}) | pp: {newPp}");
         }
 
@@ -422,6 +425,14 @@ namespace RealistikOsu.Performance.Recalc
                 WHERE user_id = @userId AND client = @client AND variant = @variant AND mode = @mode",
                 new { pp, accuracy, userId, client, variant, mode }).ConfigureAwait(false);
 
+            string board = $"{Variants.LeaderboardKey(client, variant)}:{Variants.ModeKey(mode)}";
+
+            // The stable boards keep a player who is down to no pp, the others drop them.
+            await placeOnBoardAsync(connection, userId, board, pp, pp > 0 || client == Client.Stable).ConfigureAwait(false);
+        }
+
+        private async Task placeOnBoardAsync(MySqlConnection connection, int userId, string board, int pp, bool keep)
+        {
             var user = await connection.QuerySingleAsync<UserInfo>("SELECT country AS Country, privileges AS Privileges FROM users WHERE id = @userId", new { userId }).ConfigureAwait(false);
 
             // Only unrestricted players are on the boards.
@@ -429,11 +440,9 @@ namespace RealistikOsu.Performance.Recalc
                 return;
 
             var db = redis.GetDatabase();
-            string board = $"{Variants.LeaderboardKey(client, variant)}:{Variants.ModeKey(mode)}";
             string countryBoard = $"{board}:{user.Country.ToLowerInvariant()}";
 
-            // The stable boards keep a player who is down to no pp, the others drop them.
-            if (pp > 0 || client == Client.Stable)
+            if (keep)
             {
                 await db.SortedSetAddAsync(board, userId.ToString(), pp).ConfigureAwait(false);
                 await db.SortedSetAddAsync(countryBoard, userId.ToString(), pp).ConfigureAwait(false);
@@ -442,6 +451,80 @@ namespace RealistikOsu.Performance.Recalc
             {
                 await db.SortedSetRemoveAsync(board, userId.ToString()).ConfigureAwait(false);
                 await db.SortedSetRemoveAsync(countryBoard, userId.ToString()).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Rebuilds a player's 4K and 7K totals on every client. Like the mode's own totals they take one play per map, so a
+        /// converted map counts for the keys it was played best with.
+        /// </summary>
+        private async Task recalculateManiaKeysAsync(MySqlConnection connection, int userId)
+        {
+            var plays = (await connection.QueryAsync<ManiaPlay>(
+                @"SELECT 0 AS Client, b.beatmap_id AS BeatmapId, b.beatmap_md5 AS BeatmapMd5, b.mode <> 3 AS Converted, k.key_count AS MapKeys,
+                    s.mods AS Mods, CAST(s.mods_json AS CHAR) AS ModsJson, COALESCE(s.pp, 0) AS Pp, s.accuracy AS Accuracy
+                FROM scores s
+                INNER JOIN beatmaps b USING(beatmap_md5)
+                LEFT JOIN mania_keys k ON k.beatmap_md5 = b.beatmap_md5
+                WHERE s.userid = @userId AND s.play_mode = 3 AND s.completed = 3 AND b.ranked IN (2, 3)
+                UNION ALL
+                SELECT 1, b.beatmap_id, b.beatmap_md5, b.mode <> 3, k.key_count, 0, CAST(l.mods AS CHAR), l.pp, l.accuracy * 100
+                FROM lazer_scores l
+                INNER JOIN beatmaps b USING(beatmap_md5)
+                LEFT JOIN mania_keys k ON k.beatmap_md5 = b.beatmap_md5
+                WHERE l.user_id = @userId AND l.ruleset_id = 3 AND l.variant = 0 AND l.ranked_mods = 1 AND l.passed = 1
+                    AND l.pp > 0 AND b.ranked IN (2, 3)",
+                new { userId }).ConfigureAwait(false)).ToList();
+
+            foreach (var onMap in plays.Where(p => p.MapKeys == null).GroupBy(p => p.BeatmapMd5))
+            {
+                int? keys = await lookUpKeysAsync(connection, onMap.First()).ConfigureAwait(false);
+
+                foreach (var play in onMap)
+                    play.MapKeys = keys;
+            }
+
+            foreach (var client in Enum.GetValues<Client>())
+            {
+                foreach (int keys in ManiaKeys.Ranked)
+                {
+                    var (pp, accuracy) = PerformanceTotals.OfKeys(plays, client, keys);
+
+                    if (pp > 0)
+                    {
+                        await connection.ExecuteAsync(
+                            @"INSERT INTO user_mania_key_stats (user_id, client, key_count, pp, accuracy) VALUES (@userId, @client, @keys, @pp, @accuracy) AS new
+                            ON DUPLICATE KEY UPDATE pp = new.pp, accuracy = new.accuracy",
+                            new { userId, client, keys, pp, accuracy }).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        await connection.ExecuteAsync(
+                            "DELETE FROM user_mania_key_stats WHERE user_id = @userId AND client = @client AND key_count = @keys",
+                            new { userId, client, keys }).ConfigureAwait(false);
+                    }
+
+                    await placeOnBoardAsync(connection, userId, Variants.ManiaKeysLeaderboard(client, keys), pp, pp > 0).ConfigureAwait(false);
+                }
+            }
+        }
+
+        // A map whose file can't be had only leaves its plays out of the 4K and 7K totals.
+        private async Task<int?> lookUpKeysAsync(MySqlConnection connection, ManiaPlay play)
+        {
+            try
+            {
+                int keys = ManiaKeys.OfMap(await Beatmaps.GetAsync(play.BeatmapId).ConfigureAwait(false));
+
+                await connection.ExecuteAsync("INSERT IGNORE INTO mania_keys (beatmap_md5, key_count) VALUES (@md5, @keys)",
+                    new { md5 = play.BeatmapMd5, keys }).ConfigureAwait(false);
+
+                return keys;
+            }
+            catch (Exception e)
+            {
+                Console.WriteLine($"Couldn't get the keys of beatmap {play.BeatmapId}: {e.Message}");
+                return null;
             }
         }
 
