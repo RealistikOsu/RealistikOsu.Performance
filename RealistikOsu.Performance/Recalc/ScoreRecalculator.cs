@@ -250,18 +250,9 @@ namespace RealistikOsu.Performance.Recalc
             double pp = Math.Round(calculation.Pp, 2);
             bool rankedMods = LazerMods.IsRanked(score.RulesetId, score.Mods);
 
-            if (pp > 0 && await exceedsPpCapAsync(score, pp).ConfigureAwait(false))
-            {
-                if (restrictOverCap)
-                {
-                    await restrictOverCapAsync(score, pp).ConfigureAwait(false);
-                }
-                else
-                {
-                    Console.WriteLine($"Lazer score ID {score.Id} from user {score.UserId} is {pp}pp, over the cap; leaving it without pp");
-                    pp = 0;
-                }
-            }
+            // The cap restricts the player and never touches what the play is worth.
+            if (restrictOverCap && pp > 0 && await exceedsPpCapAsync(score, pp).ConfigureAwait(false))
+                await restrictOverCapAsync(score, pp).ConfigureAwait(false);
 
             if (Math.Abs(pp - score.Pp) < 0.005 && rankedMods == score.RankedMods)
                 return null;
