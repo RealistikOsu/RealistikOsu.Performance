@@ -646,8 +646,9 @@ namespace RealistikOsu.Performance.Recalc
                 "UPDATE users SET privileges = privileges & ~1, ban_datetime = UNIX_TIMESTAMP(), ban_reason = @summary WHERE id = @userId",
                 new { summary, userId = score.UserId }).ConfigureAwait(false);
             await connection.ExecuteAsync(
-                "INSERT INTO ban_logs (from_id, to_id, summary, detail) VALUES (@botId, @userId, @summary, @detail)",
-                new { botId = bot_user_id, userId = score.UserId, summary, detail }).ConfigureAwait(false);
+                @"INSERT INTO staff_logs (user_id, action, target_id, extra)
+                  VALUES (@botId, 'user.restrict', @userId, JSON_OBJECT('name', @name, 'reason', @summary, 'detail', @detail))",
+                new { botId = bot_user_id, userId = score.UserId, name = user.Username, summary, detail }).ConfigureAwait(false);
 
             await publishAsync("peppy:ban", score.UserId.ToString()).ConfigureAwait(false);
 
