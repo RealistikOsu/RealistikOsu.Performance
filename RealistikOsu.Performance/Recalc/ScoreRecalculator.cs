@@ -251,7 +251,7 @@ namespace RealistikOsu.Performance.Recalc
             bool rankedMods = LazerMods.IsRanked(score.RulesetId, score.Mods);
 
             // The cap restricts the player and never touches what the play is worth.
-            if (restrictOverCap && pp > 0 && await exceedsPpCapAsync(score, pp).ConfigureAwait(false))
+            if (restrictOverCap && pp > 0 && await exceedsPpCapAsync(score, pp, rankedMods).ConfigureAwait(false))
                 await restrictOverCapAsync(score, pp).ConfigureAwait(false);
 
             if (Math.Abs(pp - score.Pp) < 0.005 && rankedMods == score.RankedMods)
@@ -533,7 +533,7 @@ namespace RealistikOsu.Performance.Recalc
         /// Whether a lazer play is worth more than the cap of its mode and variant, unless its player is whitelisted for it
         /// or carries the verified badge.
         /// </summary>
-        private static async Task<bool> exceedsPpCapAsync(LazerScore score, double pp)
+        private static async Task<bool> exceedsPpCapAsync(LazerScore score, double pp, bool rankedMods)
         {
             using var connection = await DatabaseAccess.GetConnectionAsync().ConfigureAwait(false);
 
@@ -544,7 +544,7 @@ namespace RealistikOsu.Performance.Recalc
 
             bool flashlight = JArray.Parse(score.Mods).Any(m => (string?)m["acronym"] == "FL");
 
-            if (limit == null || !limit.IsExceededBy(pp, flashlight))
+            if (limit == null || !limit.IsExceededBy(pp, flashlight, rankedMods))
                 return false;
 
             int whitelisted = await connection.ExecuteScalarAsync<int>(

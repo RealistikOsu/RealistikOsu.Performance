@@ -11,15 +11,23 @@ namespace RealistikOsu.Performance.Tests.Data
         [Test]
         public void TestAPlayAtTheCapIsNotOverIt()
         {
-            Assert.That(limit.IsExceededBy(1000, false), Is.False);
-            Assert.That(limit.IsExceededBy(1000.01, false), Is.True);
+            Assert.That(limit.IsExceededBy(1000, false, true), Is.False);
+            Assert.That(limit.IsExceededBy(1000.01, false, true), Is.True);
         }
 
         [Test]
         public void TestFlashlightHasItsOwnCap()
         {
-            Assert.That(limit.IsExceededBy(800, false), Is.False);
-            Assert.That(limit.IsExceededBy(800, true), Is.True);
+            Assert.That(limit.IsExceededBy(800, false, true), Is.False);
+            Assert.That(limit.IsExceededBy(800, true, true), Is.True);
+        }
+
+        [Test]
+        public void TestAPlayWithUnrankedModsHasNoCap()
+        {
+            string classic = "[{\"acronym\": \"DT\"}, {\"acronym\": \"CL\"}, {\"acronym\": \"RX\"}]";
+
+            Assert.That(limit.IsExceededBy(1500, false, LazerMods.IsRanked(0, classic)), Is.False);
         }
 
         [TestCase(0, 0, 0)]

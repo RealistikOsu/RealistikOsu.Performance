@@ -10,9 +10,10 @@ namespace RealistikOsu.Performance.Data
         public double FlashlightPp { get; set; }
 
         /// <summary>
-        /// Flashlight plays have a cap of their own.
+        /// Flashlight plays have a cap of their own. A play with unranked mods has none, as it counts towards nothing.
         /// </summary>
-        public bool IsExceededBy(double pp, bool flashlight) => pp > (flashlight ? FlashlightPp : Pp);
+        public bool IsExceededBy(double pp, bool flashlight, bool rankedMods) =>
+            rankedMods && pp > (flashlight ? FlashlightPp : Pp);
 
         /// <summary>
         /// The bit of <c>whitelist.modes</c> that lifts the cap for a mode and variant.
