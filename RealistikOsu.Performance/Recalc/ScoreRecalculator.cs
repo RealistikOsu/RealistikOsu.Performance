@@ -530,8 +530,8 @@ namespace RealistikOsu.Performance.Recalc
         }
 
         /// <summary>
-        /// Whether a lazer play is worth more than the cap of its mode and variant, unless its player is whitelisted for it
-        /// or carries the verified badge.
+        /// Whether a lazer play is worth more than the cap of its mode and variant, unless its player is whitelisted for it,
+        /// carries the verified badge or has a better play with the same mods.
         /// </summary>
         private static async Task<bool> exceedsPpCapAsync(LazerScore score, double pp, bool rankedMods)
         {
@@ -564,7 +564,28 @@ namespace RealistikOsu.Performance.Recalc
                     return false;
             }
 
-            return true;
+            return !await hasPlayWorthAsync(connection, score, pp).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Whether the player already has a play of either client worth at least this much, with the same mods.
+        /// </summary>
+        private static async Task<bool> hasPlayWorthAsync(MySqlConnection connection, LazerScore score, double pp)
+        {
+            var param = new { userId = score.UserId, mode = score.RulesetId, variant = score.Variant, id = score.Id, pp };
+
+            var stable = await connection.QueryAsync<int>(
+                $@"SELECT s.mods FROM {Variants.ScoresTable(score.Variant)} s
+                INNER JOIN beatmaps b ON b.beatmap_md5 = s.beatmap_md5
+                WHERE s.userid = @userId AND s.play_mode = @mode AND s.completed IN (2, 3) AND s.pp >= @pp
+                AND b.ranked IN (2, 3)", param).ConfigureAwait(false);
+            var lazer = await connection.QueryAsync<string>(
+                @"SELECT CAST(l.mods AS CHAR) FROM lazer_scores l
+                INNER JOIN beatmaps b ON b.beatmap_md5 = l.beatmap_md5
+                WHERE l.user_id = @userId AND l.ruleset_id = @mode AND l.variant = @variant AND l.passed = 1
+                AND l.ranked_mods = 1 AND l.pp >= @pp AND l.id <> @id AND b.ranked IN (2, 3)", param).ConfigureAwait(false);
+
+            return stable.Select(ModCombo.OfBits).Concat(lazer.Select(ModCombo.OfList)).Contains(ModCombo.OfList(score.Mods));
         }
 
         /// <returns>The scores that became their map's best play.</returns>
@@ -650,7 +671,7 @@ namespace RealistikOsu.Performance.Recalc
                   VALUES (@botId, 'user.restrict', @userId, JSON_OBJECT('name', @name, 'reason', @summary, 'detail', @detail))",
                 new { botId = bot_user_id, userId = score.UserId, name = user.Username, summary, detail }).ConfigureAwait(false);
 
-            await publishAsync("peppy:ban", score.UserId.ToString()).ConfigureAwait(false);
+            await publishAsync("peppy:refresh_privs", score.UserId.ToString()).ConfigureAwait(false);
 
             var db = redis.GetDatabase();
             foreach (string board in Variants.AllLeaderboards(user.Country))
