@@ -5,7 +5,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using Dapper;
 using osu.Server.QueueProcessor;
-using RealistikOsu.Performance.Data;
 
 namespace RealistikOsu.Performance.Queue
 {
@@ -65,33 +64,13 @@ namespace RealistikOsu.Performance.Queue
         {
             using var connection = await DatabaseAccess.GetConnectionAsync().ConfigureAwait(false);
 
-            var items = new List<ScoreItem>();
+            var ids = await connection.QueryAsync<long>(
+                @"SELECT s.id FROM scores_new s
+                INNER JOIN beatmaps b ON b.beatmap_md5 = s.beatmap_md5
+                WHERE s.variant IN (0, 1, 2) AND s.ended_at BETWEEN UTC_TIMESTAMP() - INTERVAL 1 DAY AND UTC_TIMESTAMP() - INTERVAL 5 MINUTE
+                    AND s.status IN (2, 3) AND s.pp = 0 AND b.ranked IN (2, 3) AND b.dodge_the_beat = 0").ConfigureAwait(false);
 
-            for (int rx = 0; rx < 3; rx++)
-            {
-                string table = Variants.ScoresTable(rx);
-
-                // No index starts with the time, so the newest ids narrow it down. That is well over a day of plays.
-                var ids = await connection.QueryAsync<long>(
-                    $@"SELECT s.id FROM {table} s
-                    INNER JOIN beatmaps b USING(beatmap_md5)
-                    WHERE s.id > (SELECT MAX(id) FROM {table}) - 20000
-                        AND s.time BETWEEN UNIX_TIMESTAMP() - 86400 AND UNIX_TIMESTAMP() - 300
-                        AND s.completed IN (2, 3) AND s.pp = 0 AND b.ranked IN (2, 3) AND b.dodge_the_beat = 0").ConfigureAwait(false);
-
-                items.AddRange(ids.Select(id => new ScoreItem(table, id) { Recalc = true }));
-            }
-
-            var lazerIds = await connection.QueryAsync<long>(
-                $@"SELECT l.id FROM {Variants.LAZER_SCORES_TABLE} l
-                INNER JOIN beatmaps b ON b.beatmap_md5 = l.beatmap_md5
-                WHERE l.id > (SELECT MAX(id) FROM {Variants.LAZER_SCORES_TABLE}) - 20000
-                    AND l.created_at BETWEEN NOW() - INTERVAL 1 DAY AND NOW() - INTERVAL 5 MINUTE
-                    AND l.passed = 1 AND l.pp = 0 AND b.ranked IN (2, 3) AND b.dodge_the_beat = 0").ConfigureAwait(false);
-
-            items.AddRange(lazerIds.Select(id => new ScoreItem(Variants.LAZER_SCORES_TABLE, id) { Recalc = true }));
-
-            return items;
+            return ids.Select(id => new ScoreItem(id) { Recalc = true }).ToList();
         }
     }
 }

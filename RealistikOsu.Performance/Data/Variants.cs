@@ -5,35 +5,14 @@ namespace RealistikOsu.Performance.Data
 {
     /// <summary>
     /// The variants are told apart by a number: 0 vanilla, 1 relax and 2 autopilot.
-    /// Each has its own stable scores table and Redis leaderboards.
+    /// Each has its own Redis leaderboards.
     /// </summary>
     public static class Variants
     {
         public const int RELAX_BIT = 1 << 7;
         public const int AUTOPILOT_BIT = 1 << 13;
 
-        public const string LAZER_SCORES_TABLE = "lazer_scores";
-
         public static int OfMods(int mods) => (mods & RELAX_BIT) > 0 ? 1 : (mods & AUTOPILOT_BIT) > 0 ? 2 : 0;
-
-        public static string ScoresTable(int rx) => rx switch
-        {
-            0 => "scores",
-            1 => "scores_relax",
-            2 => "scores_ap",
-            _ => throw new ArgumentOutOfRangeException(nameof(rx), rx, null),
-        };
-
-        /// <summary>
-        /// The only way a table name from outside, like a queue item, gets into SQL.
-        /// </summary>
-        public static int RxOfScoresTable(string table) => table switch
-        {
-            "scores" => 0,
-            "scores_relax" => 1,
-            "scores_ap" => 2,
-            _ => throw new ArgumentException($"Unknown scores table '{table}'.", nameof(table)),
-        };
 
         public static string LeaderboardKey(Client client, int variant)
         {

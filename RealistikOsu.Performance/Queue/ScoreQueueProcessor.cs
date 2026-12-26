@@ -1,5 +1,6 @@
 using System.Threading.Tasks;
 using osu.Server.QueueProcessor;
+using RealistikOsu.Performance.Data;
 using RealistikOsu.Performance.Recalc;
 
 namespace RealistikOsu.Performance.Queue
@@ -34,20 +35,15 @@ namespace RealistikOsu.Performance.Queue
                 return;
             }
 
-            if (item.IsLazer)
-            {
-                var owner = await recalculator.RecalculateLazerScoreAsync(item.ScoreId, restrictOverCap: !item.Recalc).ConfigureAwait(false);
+            var owner = await recalculator.RecalculateScoreAsync(item.ScoreId, restrictOverCap: !item.Recalc).ConfigureAwait(false);
 
-                if (owner != null)
-                    await recalculator.RecalculateLazerUserAsync(owner.UserId, owner.Mode, owner.Variant).ConfigureAwait(false);
-
+            if (owner == null)
                 return;
-            }
 
-            var stableOwner = await recalculator.RecalculateScoreAsync(item.Table, item.ScoreId).ConfigureAwait(false);
-
-            if (stableOwner != null)
-                await recalculator.RecalculateUserAsync(stableOwner.UserId, stableOwner.Mode, stableOwner.Variant, stableOwner.BeatmapMd5).ConfigureAwait(false);
+            if (owner.Client == Client.Lazer)
+                await recalculator.RecalculateLazerUserAsync(owner.UserId, owner.Mode, owner.Variant, owner.BeatmapMd5).ConfigureAwait(false);
+            else
+                await recalculator.RecalculateUserAsync(owner.UserId, owner.Mode, owner.Variant, owner.BeatmapMd5).ConfigureAwait(false);
         }
     }
 }

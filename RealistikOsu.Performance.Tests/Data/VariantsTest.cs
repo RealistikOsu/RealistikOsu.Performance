@@ -1,4 +1,3 @@
-using System;
 using System.Linq;
 using NUnit.Framework;
 using RealistikOsu.Performance.Data;
@@ -36,14 +35,6 @@ namespace RealistikOsu.Performance.Tests.Data
         public void TestClientNumbers()
         {
             Assert.That(new[] { (int)Client.Stable, (int)Client.Lazer, (int)Client.Overall }, Is.EqualTo(new[] { 0, 1, 2 }));
-        }
-
-        [Test]
-        public void TestOnlyKnownTablesReachSql()
-        {
-            Assert.That(Variants.RxOfScoresTable("scores_ap"), Is.EqualTo(2));
-            Assert.Throws<ArgumentException>(() => Variants.RxOfScoresTable("scores; DROP TABLE users"));
-            Assert.Throws<ArgumentException>(() => Variants.RxOfScoresTable("lazer_scores"));
         }
 
         [Test]
