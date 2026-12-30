@@ -235,6 +235,18 @@ namespace RealistikOsu.Performance.Recalc
 
             await settleBestsAsync(connection, userId, Client.Stable, mode, variant, beatmapMd5).ConfigureAwait(false);
 
+            // The stable boards keep a player who is down to no pp, the others drop them.
+            int newPp = await rebuildStableTotalsAsync(connection, userId, mode, variant, keepAtNoPp: true).ConfigureAwait(false);
+
+            await RecalculateOverallUserAsync(userId, mode, variant).ConfigureAwait(false);
+
+            await publishAsync("peppy:update_cached_stats", userId.ToString()).ConfigureAwait(false);
+
+            Console.WriteLine($"Recalculated user {userId} in mode {mode} (rx: {variant}) | pp: {newPp}");
+        }
+
+        private async Task<int> rebuildStableTotalsAsync(MySqlConnection connection, int userId, int mode, int variant, bool keepAtNoPp)
+        {
             var top = (await connection.QueryAsync<BestPlay>(
                 @"SELECT s.pp AS Pp, s.accuracy * 100 AS Accuracy FROM scores_new s INNER JOIN beatmaps b USING(beatmap_md5)
                 WHERE s.user_id = @userId AND s.ruleset_id = @mode AND s.variant = @variant AND s.client = 0 AND s.status = 3
@@ -253,13 +265,9 @@ namespace RealistikOsu.Performance.Recalc
             int newPp = PerformanceTotals.Weighted(top.Select(p => p.Pp).ToList(), scoreCount);
             float newAccuracy = PerformanceTotals.Accuracy(top.Select(p => p.Accuracy).ToList());
 
-            await storeTotalsAsync(connection, userId, Client.Stable, variant, mode, newPp, newAccuracy).ConfigureAwait(false);
+            await storeTotalsAsync(connection, userId, Client.Stable, variant, mode, newPp, newAccuracy, keepAtNoPp).ConfigureAwait(false);
 
-            await RecalculateOverallUserAsync(userId, mode, variant).ConfigureAwait(false);
-
-            await publishAsync("peppy:update_cached_stats", userId.ToString()).ConfigureAwait(false);
-
-            Console.WriteLine($"Recalculated user {userId} in mode {mode} (rx: {variant}) | pp: {newPp}");
+            return newPp;
         }
 
         /// <summary>
@@ -272,6 +280,17 @@ namespace RealistikOsu.Performance.Recalc
 
             await settleBestsAsync(connection, userId, Client.Lazer, mode, variant, beatmapMd5).ConfigureAwait(false);
 
+            int newPp = await rebuildLazerTotalsAsync(connection, userId, mode, variant).ConfigureAwait(false);
+
+            await RecalculateOverallUserAsync(userId, mode, variant).ConfigureAwait(false);
+
+            await publishAsync("peppy:update_cached_stats", userId.ToString()).ConfigureAwait(false);
+
+            Console.WriteLine($"Recalculated lazer user {userId} in mode {mode} (variant: {variant}) | pp: {newPp}");
+        }
+
+        private async Task<int> rebuildLazerTotalsAsync(MySqlConnection connection, int userId, int mode, int variant)
+        {
             var plays = (await connection.QueryAsync<BestPlay>(
                 @"SELECT s.pp AS Pp, s.accuracy AS Accuracy
                 FROM scores_new s
@@ -285,16 +304,12 @@ namespace RealistikOsu.Performance.Recalc
 
             await storeTotalsAsync(connection, userId, Client.Lazer, variant, mode, newPp, accuracy).ConfigureAwait(false);
 
-            await RecalculateOverallUserAsync(userId, mode, variant).ConfigureAwait(false);
-
-            await publishAsync("peppy:update_cached_stats", userId.ToString()).ConfigureAwait(false);
-
-            Console.WriteLine($"Recalculated lazer user {userId} in mode {mode} (variant: {variant}) | pp: {newPp}");
+            return newPp;
         }
 
         /// <summary>
-        /// Rebuilds a player's overall totals in every mode and variant. Each client's best plays are settled first, as
-        /// scores can be removed without another play on the map taking their place.
+        /// Rebuilds a player's stable, lazer and overall totals in every mode and variant. Each client's best plays are settled
+        /// first, as scores can be removed without another play on the map taking their place.
         /// </summary>
         public async Task RecalculateOverallUserAsync(int userId)
         {
@@ -307,9 +322,14 @@ namespace RealistikOsu.Performance.Recalc
                     foreach (var client in new[] { Client.Stable, Client.Lazer })
                         await settleBestsAsync(connection, userId, client, mode, variant, null).ConfigureAwait(false);
 
+                    // Most players have no pp in most modes, which mustn't put them on those boards.
+                    await rebuildStableTotalsAsync(connection, userId, mode, variant, keepAtNoPp: false).ConfigureAwait(false);
+                    await rebuildLazerTotalsAsync(connection, userId, mode, variant).ConfigureAwait(false);
                     await RecalculateOverallUserAsync(userId, mode, variant).ConfigureAwait(false);
                 }
             }
+
+            await publishAsync("peppy:update_cached_stats", userId.ToString()).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -348,7 +368,7 @@ namespace RealistikOsu.Performance.Recalc
         /// <summary>
         /// Writes a player's pp and accuracy and puts the pp on the global and country leaderboards.
         /// </summary>
-        private async Task storeTotalsAsync(MySqlConnection connection, int userId, Client client, int variant, int mode, int pp, float accuracy)
+        private async Task storeTotalsAsync(MySqlConnection connection, int userId, Client client, int variant, int mode, int pp, float accuracy, bool keepAtNoPp = false)
         {
             // Stable asks for relax and autopilot in modes that have no row for them, which leaves this nothing to update.
             await connection.ExecuteAsync(
@@ -358,8 +378,7 @@ namespace RealistikOsu.Performance.Recalc
 
             string board = $"{Variants.LeaderboardKey(client, variant)}:{Variants.ModeKey(mode)}";
 
-            // The stable boards keep a player who is down to no pp, the others drop them.
-            await placeOnBoardAsync(connection, userId, board, pp, pp > 0 || client == Client.Stable).ConfigureAwait(false);
+            await placeOnBoardAsync(connection, userId, board, pp, pp > 0 || keepAtNoPp).ConfigureAwait(false);
         }
 
         private async Task placeOnBoardAsync(MySqlConnection connection, int userId, string board, int pp, bool keep)
