@@ -536,13 +536,18 @@ namespace RealistikOsu.Performance.Recalc
         private async Task settleBestsAsync(MySqlConnection connection, int userId, Client client, int mode, int variant, string? beatmapMd5)
         {
             // A dodge the beat map has its own rule for the best play, which the score servers apply. Between plays worth
-            // the same, lazer takes the higher score and both take the older one.
+            // the same, lazer takes the higher score and both take the older one. A play the player overwrote their best with
+            // stands in for everything made before that, for as long as it exists.
             var scores = await connection.QueryAsync<StatusRow>(
-                $@"SELECT s.id AS Id, s.beatmap_md5 AS BeatmapMd5, s.status AS Status, s.ranked_mods AS RankedMods FROM scores_new s
+                $@"SELECT s.id AS Id, s.beatmap_md5 AS BeatmapMd5, s.status AS Status, s.ranked_mods AS RankedMods,
+                    (o.score_id <> s.id AND s.ended_at <= o.created_at AND EXISTS (SELECT 1 FROM scores_new kept WHERE kept.id = o.score_id)) IS TRUE AS Overwritten
+                FROM scores_new s
+                LEFT JOIN score_overwrites o ON o.user_id = s.user_id AND o.beatmap_md5 = s.beatmap_md5
+                    AND o.ruleset_id = s.ruleset_id AND o.variant = s.variant AND o.client = s.client
                 WHERE s.user_id = @userId AND s.ruleset_id = @mode AND s.variant = @variant AND s.client = @client AND s.status IN (2, 3)
                 AND (@beatmapMd5 IS NULL OR s.beatmap_md5 = @beatmapMd5)
                 AND NOT EXISTS (SELECT 1 FROM beatmaps b WHERE b.beatmap_md5 = s.beatmap_md5 AND b.dodge_the_beat = 1)
-                ORDER BY s.beatmap_md5, s.ranked_mods DESC, s.pp DESC, {(client == Client.Lazer ? "s.total_score DESC, " : string.Empty)}s.id",
+                ORDER BY s.beatmap_md5, s.ranked_mods DESC, Overwritten, s.pp DESC, {(client == Client.Lazer ? "s.total_score DESC, " : string.Empty)}s.id",
                 new { userId, client, mode, variant, beatmapMd5 }).ConfigureAwait(false);
 
             var bests = new List<long>();
