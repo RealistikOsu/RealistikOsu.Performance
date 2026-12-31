@@ -42,8 +42,10 @@ namespace RealistikOsu.Performance.Api
             });
 
             app.MapGet("/api/v1/status", () => new { status = 200, online = true });
-            app.MapPost("/api/v1/calculate", async (List<CalculateRequest> requests) =>
-                await Task.WhenAll(requests.Select(r => calculateAsync(calculator, r))).ConfigureAwait(false));
+            app.MapPost("/api/v1/calculate", async (List<CalculateRequest> requests, HttpRequest http) =>
+                PublicLimit.Allows(http, requests.Count)
+                    ? Results.Ok(await Task.WhenAll(requests.Select(r => calculateAsync(calculator, r))).ConfigureAwait(false))
+                    : Results.BadRequest(new { error = $"At most {PublicLimit.MAX_PLAYS} plays can be calculated at once." }));
 
             Console.WriteLine($"serving on {Settings.ApiHost}:{Settings.ApiPort}");
             await app.RunAsync().ConfigureAwait(false);
